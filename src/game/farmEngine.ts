@@ -460,6 +460,7 @@ export class FarmEngine {
   private ghostWire!: THREE.LineSegments;
   private ambientTrees: THREE.Group[] = [];
   private lanternLights: THREE.PointLight[] = [];
+  private landmarkGlowSprites: THREE.Sprite[] = [];
 
   // Special roadside props & ambient wildlife
   private truckGroup!: THREE.Group;
@@ -1059,6 +1060,17 @@ export class FarmEngine {
     // Red Mystery Box (spawns only when daily quota > 0 and on a verified safe walkable spot)
     this.ensureMysteryBoxSpawned();
 
+    // Collect warm glow halo sprites across landmarks for evening/night ramp
+    [this.roadsideMesh, this.bankKioskMesh, this.mineMesh, this.fishingDockMesh, this.townStationMesh].forEach(
+      (grp) => {
+        grp?.traverse((obj) => {
+          if (obj.userData.isGlowSprite && (obj as THREE.Sprite).isSprite) {
+            this.landmarkGlowSprites.push(obj as THREE.Sprite);
+          }
+        });
+      }
+    );
+
     // Cozy pond on the distant west flank + curving brook/stream
     const pondGroup = new THREE.Group();
     pondGroup.position.set(-22.5, 0, -2.5);
@@ -1081,12 +1093,121 @@ export class FarmEngine {
     pondBed.scale.set(1.0, 1, 1.32);
     pondBed.position.y = 0.022;
     pondGroup.add(pondBed);
+
+    // Submerged river pebbles visible through the translucent water
+    const subPebbleMat1 = new THREE.MeshStandardMaterial({ color: 0x5c7c89, roughness: 0.85, flatShading: true });
+    const subPebbleMat2 = new THREE.MeshStandardMaterial({ color: 0x7b8f8c, roughness: 0.82, flatShading: true });
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + (i % 3) * 0.25;
+      const rr = 1.4 + ((i * 7) % 10) * 0.26;
+      const peb = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.18 + (i % 4) * 0.055, 0),
+        i % 2 === 0 ? subPebbleMat1 : subPebbleMat2
+      );
+      peb.scale.set(1.25, 0.36, 0.92);
+      peb.position.set(Math.cos(a) * rr, 0.072, Math.sin(a) * rr * 1.24);
+      peb.rotation.y = i * 1.2;
+      pondGroup.add(peb);
+    }
+
     this.waterMesh = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 0.16, 24), this.mats.water);
     this.waterMesh.scale.set(1.0, 1, 1.32);
     this.waterMesh.position.y = 0.045;
     pondGroup.add(this.waterMesh);
 
-    // Swimming koi fish in the pond
+    // Natural varied-size stone edging around pond rim (leave dock entry on east edge clear)
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      const ex = Math.cos(a) * 4.95;
+      const ez = Math.sin(a) * 6.55;
+      // Leave clear gap around dock approach (east side, ex > 3.6 && |ez| < 1.8)
+      if (ex > 3.5 && Math.abs(ez) < 1.9) continue;
+      const r = 0.38 + (i % 4) * 0.14;
+      const rock = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(r, 0),
+        i % 3 === 0 ? this.mats.stoneDark : this.mats.stone
+      );
+      rock.scale.set(1.2 + (i % 2) * 0.28, 0.56 + (i % 3) * 0.16, 1.0);
+      rock.position.set(ex + (i % 2 === 0 ? 0.15 : -0.1), 0.12, ez);
+      rock.rotation.set((i % 3) * 0.15, i * 0.9, (i % 2) * 0.1);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      pondGroup.add(rock);
+    }
+
+    // Shoreline reeds, cattails & grass tufts clustering at bank spots
+    const reedMat = new THREE.MeshStandardMaterial({ color: 0x4d8b31, roughness: 0.78 });
+    const grassTuftMat = new THREE.MeshStandardMaterial({ color: 0x6ea645, roughness: 0.82 });
+    const cattailMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 });
+    const bankClusters: Array<[number, number, boolean]> = [
+      [-4.2, -3.4, true],
+      [-4.6, 2.2, true],
+      [-1.4, -5.8, true],
+      [2.6, -5.2, false],
+      [1.8, 5.9, true],
+      [-2.2, 5.6, false],
+    ];
+    bankClusters.forEach(([cx, cz, hasCattails], ci) => {
+      for (let b = 0; b < 5; b++) {
+        const ang = (b / 5) * Math.PI * 2 + ci * 0.7;
+        const h = b % 2 === 0 ? 0.95 : 0.62;
+        const blade = new THREE.Mesh(
+          new THREE.ConeGeometry(0.045, h, 4),
+          b % 2 === 0 ? reedMat : grassTuftMat
+        );
+        blade.position.set(cx + Math.cos(ang) * 0.26, h / 2 + 0.04, cz + Math.sin(ang) * 0.26);
+        blade.rotation.z = Math.cos(ang) * -0.18;
+        blade.rotation.x = Math.sin(ang) * 0.18;
+        pondGroup.add(blade);
+        if (hasCattails && b === 0) {
+          const head = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.18, 4, 5), cattailMat);
+          head.position.set(cx + Math.cos(ang) * 0.28, h + 0.02, cz + Math.sin(ang) * 0.28);
+          pondGroup.add(head);
+        }
+      }
+    });
+
+    // Floating notched lily pads & pink/cream lotus flowers
+    const padDarkMat = new THREE.MeshStandardMaterial({ color: 0x3f8a36, roughness: 0.7 });
+    const padLightMat = new THREE.MeshStandardMaterial({ color: 0x5ca844, roughness: 0.68 });
+    const lotusPinkMat = new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.48 });
+    const lotusCreamMat = new THREE.MeshStandardMaterial({ color: 0xfff7ed, roughness: 0.5 });
+    const lilySpots: Array<[number, number, number, number, boolean, boolean]> = [
+      [-2.1, -2.5, 0.44, 0.4, true, true],
+      [-2.7, -1.7, 0.34, 1.8, false, false],
+      [-1.4, 3.2, 0.46, 2.5, true, false],
+      [-2.1, 3.9, 0.32, 0.9, false, false],
+      [0.4, -3.6, 0.38, 1.1, false, false],
+      [1.3, 3.6, 0.36, 3.2, true, true],
+    ];
+    lilySpots.forEach(([lx, lz, r, rot, hasLotus, isCream], idx) => {
+      const pad = new THREE.Mesh(
+        new THREE.CylinderGeometry(r, r, 0.03, 10, 1, false, 0.22, Math.PI * 1.84),
+        idx % 2 === 0 ? padDarkMat : padLightMat
+      );
+      pad.position.set(lx, 0.132, lz);
+      pad.rotation.y = rot;
+      pondGroup.add(pad);
+      if (hasLotus) {
+        const lMat = isCream ? lotusCreamMat : lotusPinkMat;
+        for (let p = 0; p < 6; p++) {
+          const pa = (p / 6) * Math.PI * 2;
+          const petal = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.15, 4), lMat);
+          petal.position.set(lx + Math.cos(pa) * 0.075, 0.185, lz + Math.sin(pa) * 0.075);
+          petal.rotation.z = Math.cos(pa) * -0.7;
+          petal.rotation.x = Math.sin(pa) * 0.7;
+          pondGroup.add(petal);
+        }
+        const core = new THREE.Mesh(
+          new THREE.SphereGeometry(0.048, 6, 5),
+          new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 })
+        );
+        core.position.set(lx, 0.18, lz);
+        pondGroup.add(core);
+      }
+    });
+
+    // Swimming koi fish in the pond (refined with dorsal, pectoral & forked tail fins)
     [0xff8552, 0xffd166, 0xffffff].forEach((col, i) => {
       const fish = buildPondFish(col);
       fish.position.y = 0.09;
@@ -1095,21 +1216,28 @@ export class FarmEngine {
     });
 
     // Translucent animated water ripple rings glistening on the pond surface
-    for (let i = 0; i < 3; i++) {
-      const ringGeo = new THREE.RingGeometry(0.45, 0.58, 28);
+    const rippleCoords: Array<[number, number]> = [
+      [-0.9, -1.4],
+      [1.1, 0.6],
+      [0.1, 2.1],
+      [-2.1, -2.5],
+      [1.5, -2.2],
+    ];
+    rippleCoords.forEach(([rx, rz], i) => {
+      const ringGeo = new THREE.RingGeometry(0.42, 0.54, 24);
       const ringMat = new THREE.MeshBasicMaterial({
         color: 0xe6f9ff,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.4,
         side: THREE.DoubleSide,
         depthWrite: false,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(i === 0 ? -0.9 : i === 1 ? 1.1 : 0.1, 0.135, i === 0 ? -1.4 : i === 1 ? 0.6 : 2.1);
+      ring.position.set(rx, 0.135, rz);
       pondGroup.add(ring);
-      this.pondRipples.push({ mesh: ring, phase: i * 1.15 });
-    }
+      this.pondRipples.push({ mesh: ring, phase: i * 0.85 });
+    });
     this.scene.add(pondGroup);
 
     // Subtle meandering brook flowing south-west out of the pond
@@ -7723,11 +7851,19 @@ export class FarmEngine {
     this.lanternLights.forEach((pl) => {
       pl.intensity = eveningGlow * 12.5;
     });
+    this.landmarkGlowSprites.forEach((sp) => {
+      (sp.material as THREE.SpriteMaterial).opacity = 0.08 + eveningGlow * 0.72;
+    });
     this.itemMeshes.forEach((g) => {
       const sp = g.userData.lanternGlow as THREE.Sprite | undefined;
       if (sp) {
         (sp.material as THREE.SpriteMaterial).opacity = 0.18 + eveningGlow * 0.85;
       }
+      g.traverse((obj) => {
+        if (obj.userData.isGlowSprite && (obj as THREE.Sprite).isSprite && obj !== sp) {
+          ((obj as THREE.Sprite).material as THREE.SpriteMaterial).opacity = 0.08 + eveningGlow * 0.72;
+        }
+      });
       const jet = g.userData.fountainJet as THREE.Group | undefined;
       if (jet) {
         jet.rotation.y += dt * 1.8;

@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix Remix Remix เบต้า9/10",
+  "description": "เกมจำลองการทำฟาร์ม 3D สไตล์ Low-Poly สุดอบอุ่น ปลูกผัก เลี้ยงสัตว์ แปรรูปผลผลิต ส่งออเดอร์ และตกแต่งฟาร์มได้อย่างอิสระ v5",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,379 @@
+{
+  "entities": {
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Maps a normalized lowercase username to its owner Firebase Auth UID to guarantee case-insensitive uniqueness.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "uid", "createdAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account record isolating auth email from public profile reads.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "friendCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9-]+$" },
+        "role": { "type": "string", "enum": ["player", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "farmName", "username", "friendCode", "role", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public profile and leaderboard stats readable by signed-in players.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "friendCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9-]+$" },
+        "level": { "type": "number" },
+        "coins": { "type": "number" },
+        "ordersCompleted": { "type": "number" },
+        "harvests": { "type": "number" },
+        "zonesUnlocked": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "watersCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "farmName", "friendCode", "level", "coins", "ordersCompleted", "likesCount", "updatedAt"]
+    },
+    "PrivateFarmSave": {
+      "title": "PrivateFarmSave",
+      "description": "Owner-only full farm save document stored as native Firestore maps and lists.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "level": { "type": "number" },
+        "exp": { "type": "number" },
+        "coins": { "type": "number" },
+        "diamonds": { "type": "number" },
+        "siloCapacity": { "type": "number" },
+        "barnCapacity": { "type": "number" },
+        "unlockedZones": { "type": "array" },
+        "inventory": { "type": "object" },
+        "materials": { "type": "object" },
+        "storedDecor": { "type": "object" },
+        "items": { "type": "array" },
+        "roadside": { "type": "array" },
+        "stats": { "type": "object" },
+        "dailyQuestDayKey": { "type": "string", "maxLength": 20 },
+        "dailyQuestProgress": { "type": "object" },
+        "dailyQuestClaimed": { "type": "array" },
+        "achievementsClaimed": { "type": "array" },
+        "petDogExpDayKey": { "type": "string", "maxLength": 20 },
+        "petDogExpCount": { "type": "number" },
+        "settings": { "type": "object" },
+        "lastTradeId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "level", "coins", "diamonds", "unlockedZones", "items", "inventory", "materials", "updatedAt"]
+    },
+    "PublicFarm": {
+      "title": "PublicFarm",
+      "description": "Public visitable read-only layout snapshot for other signed-in farmers.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "level": { "type": "number" },
+        "unlockedZones": { "type": "array" },
+        "items": { "type": "array" },
+        "roadside": { "type": "array" },
+        "likesCount": { "type": "number" },
+        "watersCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "farmName", "level", "unlockedZones", "items", "roadside", "likesCount", "watersCount", "updatedAt"]
+    },
+    "FarmInteraction": {
+      "title": "FarmInteraction",
+      "description": "Daily deduplicated like/water interaction log on a visited public farm.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "action": { "type": "string", "enum": ["like", "water"] },
+        "dayKey": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "targetUid", "action", "dayKey", "createdAt"]
+    },
+    "GuestbookEntry": {
+      "title": "GuestbookEntry",
+      "description": "Short greeting note with sticker left on a friend's public farm guestbook.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "fromUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "fromUsername": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "sticker": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetUid", "fromUserId", "fromUsername", "fromName", "sticker", "message", "createdAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Symmetric friendship or pending friend request keyed deterministically by sorted pair UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "members": { "type": "array" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "fromUsername": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fromFarmName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "fromCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9-]+$" },
+        "fromLevel": { "type": "number" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "toUsername": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "toFarmName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "toCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9-]+$" },
+        "toLevel": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "members", "fromUid", "fromUsername", "fromName", "fromFarmName", "fromCode", "fromLevel", "toUid", "toUsername", "toName", "toFarmName", "toCode", "toLevel", "status", "createdAt", "updatedAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Private block list entry owned exclusively by the blocking user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "friendCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "farmName", "friendCode", "createdAt"]
+    },
+    "OnlinePresence": {
+      "title": "OnlinePresence",
+      "description": "Active multiplayer presence document for a connected farmer.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "level": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "ordersCompleted": { "type": "number" },
+        "zonesUnlocked": { "type": "number" },
+        "room": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_:-]+$" },
+        "lastActiveAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "farmName", "level", "room", "lastActiveAt"]
+    },
+    "GlobalChatMessage": {
+      "title": "GlobalChatMessage",
+      "description": "Immutable global chat message posted by an authenticated farmer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "authorUsername": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "isAdmin": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "authorUsername", "text", "isAdmin", "createdAt"]
+    },
+    "Trade": {
+      "title": "Trade",
+      "description": "Two-step confirmed P2P direct trade executed atomically with Firestore transactions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "participants": { "type": "array" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "fromUsername": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "toUsername": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fromOffer": { "type": "object" },
+        "toOffer": { "type": "object" },
+        "fromAccepted": { "type": "boolean" },
+        "toAccepted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["open", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants", "fromUid", "fromUsername", "fromName", "toUid", "toUsername", "toName", "fromOffer", "toOffer", "fromAccepted", "toAccepted", "status", "createdAt", "updatedAt"]
+    },
+    "GlobalMarketListing": {
+      "title": "GlobalMarketListing",
+      "description": "Player-to-player global market listing with strict terminal state locking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "sellerUsername": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "itemCategory": { "type": "string", "enum": ["product", "material", "decor"] },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-z0-9_]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-z0-9_]+$" },
+        "qty": { "type": "number" },
+        "price": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "sold", "cancelled"] },
+        "buyerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerId", "sellerName", "sellerUsername", "productId", "qty", "price", "status", "buyerId", "createdAt", "updatedAt"]
+    },
+    "MarketPayout": {
+      "title": "MarketPayout",
+      "description": "Seller earnings escrow record created atomically when a buyer purchases a listing.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "sellerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "buyerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "itemCategory": { "type": "string", "enum": ["product", "material", "decor"] },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-z0-9_]+$" },
+        "qty": { "type": "number" },
+        "amount": { "type": "number" },
+        "claimed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "sellerId", "buyerId", "buyerName", "itemCategory", "itemId", "qty", "amount", "claimed", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Live server-wide announcement managed exclusively by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "message": { "type": "string", "maxLength": 240 },
+        "byName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "tone": { "type": "string", "enum": ["info", "gold", "warn"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "message", "byName", "tone", "active", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit admin allowlist record for Firestore RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable administrative audit trail record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "detail": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/usernames/{username}": {
+      "schema": { "$ref": "UsernameReservation" },
+      "description": "Case-insensitive unique username reservation mapping username -> uid."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "UserPrivate" },
+      "description": "Private user account records containing internal auth email."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "PublicProfile" },
+      "description": "Public non-PII profiles and leaderboard metrics."
+    },
+    "/farms/{userId}": {
+      "schema": { "$ref": "PrivateFarmSave" },
+      "description": "Owner-only full farm cloud save snapshot with trade-gated atomic updates."
+    },
+    "/publicFarms/{userId}": {
+      "schema": { "$ref": "PublicFarm" },
+      "description": "Read-only public layout snapshot for farm visiting."
+    },
+    "/users/{userId}/blocked/{blockedUid}": {
+      "schema": { "$ref": "BlockedUser" },
+      "description": "Private per-user block list entries."
+    },
+    "/friendRequests/{pairId}": {
+      "schema": { "$ref": "FriendRequest" },
+      "description": "Real-time friend requests and accepted friendships keyed by sorted pair UID."
+    },
+    "/publicFarms/{userId}/interactions/{interId}": {
+      "schema": { "$ref": "FarmInteraction" },
+      "description": "Daily deduplicated like and watering interaction logs."
+    },
+    "/publicFarms/{userId}/guestbook/{entryId}": {
+      "schema": { "$ref": "GuestbookEntry" },
+      "description": "Public greeting notes posted on a friend's farm guestbook."
+    },
+    "/onlinePresence/{userId}": {
+      "schema": { "$ref": "OnlinePresence" },
+      "description": "Real-time multiplayer presence records."
+    },
+    "/globalChat/{msgId}": {
+      "schema": { "$ref": "GlobalChatMessage" },
+      "description": "Real-time global chat stream."
+    },
+    "/trades/{tradeId}": {
+      "schema": { "$ref": "Trade" },
+      "description": "Real-time 2-step P2P direct trading rooms."
+    },
+    "/globalMarket/{listingId}": {
+      "schema": { "$ref": "GlobalMarketListing" },
+      "description": "Player-to-player global market listings."
+    },
+    "/marketPayouts/{listingId}": {
+      "schema": { "$ref": "MarketPayout" },
+      "description": "Escrowed seller coin payouts created atomically upon market purchase."
+    },
+    "/announcements/{annId}": {
+      "schema": { "$ref": "Announcement" },
+      "description": "Live server announcements controlled by admins."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "AdminRecord" },
+      "description": "Explicit admin allowlist documents."
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "AdminAuditLog" },
+      "description": "Immutable administrative action logs."
+    }
+  }
+}

@@ -1,0 +1,784 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Security Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 16 && u.matches('^[a-z0-9_]+$');
+    }
+
+    // Admin access stays strictly gated on verified Google/email accounts
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email in ['let009559@gmail.com'];
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+
+    function isValidUsernameReservation(data, uname) {
+      return data.keys().hasAll(['username', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['username', 'uid', 'createdAt'])
+        && isValidUsername(uname)
+        && data.username is string && data.username == uname
+        && data.uid is string && isValidId(data.uid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserPrivate(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'farmName', 'username', 'friendCode', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'farmName', 'username', 'friendCode', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 50
+        && isValidUsername(data.username)
+        && data.friendCode is string && data.friendCode.size() >= 4 && data.friendCode.size() <= 16 && data.friendCode.matches('^[A-Z0-9-]+$')
+        && data.role in ['player', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'farmName', 'friendCode', 'level', 'coins', 'ordersCompleted', 'likesCount', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'farmName', 'friendCode', 'level', 'coins', 'ordersCompleted', 'harvests', 'zonesUnlocked', 'likesCount', 'watersCount', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && isValidUsername(data.username)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 50
+        && data.friendCode is string && data.friendCode.size() >= 4 && data.friendCode.size() <= 16 && data.friendCode.matches('^[A-Z0-9-]+$')
+        && data.level is number && data.level >= 1 && data.level <= 500
+        && data.coins is number && data.coins >= 0 && data.coins <= 1000000000
+        && data.ordersCompleted is number && data.ordersCompleted >= 0 && data.ordersCompleted <= 10000000
+        && (!('harvests' in data) || (data.harvests is number && data.harvests >= 0 && data.harvests <= 10000000))
+        && (!('zonesUnlocked' in data) || (data.zonesUnlocked is number && data.zonesUnlocked >= 1 && data.zonesUnlocked <= 20))
+        && data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 10000000
+        && (!('watersCount' in data) || (data.watersCount is number && data.watersCount >= 0 && data.watersCount <= 10000000))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateFarmSave(data, userId) {
+      return data.keys().hasAll(['ownerId', 'level', 'coins', 'diamonds', 'unlockedZones', 'items', 'inventory', 'materials', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'level', 'exp', 'coins', 'diamonds', 'siloCapacity', 'barnCapacity',
+          'unlockedZones', 'inventory', 'materials', 'storedDecor', 'items', 'roadside',
+          'stats', 'dailyQuestDayKey', 'dailyQuestProgress', 'dailyQuestClaimed',
+          'achievementsClaimed', 'petDogExpDayKey', 'petDogExpCount', 'settings',
+          'lastTradeId', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.level is number && data.level >= 1 && data.level <= 500
+        && (!('exp' in data) || (data.exp is number && data.exp >= 0 && data.exp <= 100000000))
+        && data.coins is number && data.coins >= 0 && data.coins <= 1000000000
+        && data.diamonds is number && data.diamonds >= 0 && data.diamonds <= 10000000
+        && (!('siloCapacity' in data) || (data.siloCapacity is number && data.siloCapacity >= 10 && data.siloCapacity <= 50000))
+        && (!('barnCapacity' in data) || (data.barnCapacity is number && data.barnCapacity >= 10 && data.barnCapacity <= 50000))
+        && data.unlockedZones is list && data.unlockedZones.size() <= 20 && (data.unlockedZones.size() == 0 || data.unlockedZones[0] is string)
+        && data.items is list && data.items.size() <= 350 && (data.items.size() == 0 || data.items[0] is map)
+        && data.inventory is map && data.inventory.size() <= 120
+        && data.materials is map && data.materials.size() <= 60
+        && (!('storedDecor' in data) || (data.storedDecor is map && data.storedDecor.size() <= 150))
+        && (!('roadside' in data) || (data.roadside is list && data.roadside.size() <= 24))
+        && (!('stats' in data) || (data.stats is map && data.stats.size() <= 40))
+        && (!('dailyQuestDayKey' in data) || (data.dailyQuestDayKey is string && data.dailyQuestDayKey.size() <= 20))
+        && (!('dailyQuestProgress' in data) || (data.dailyQuestProgress is map && data.dailyQuestProgress.size() <= 20))
+        && (!('dailyQuestClaimed' in data) || (data.dailyQuestClaimed is list && data.dailyQuestClaimed.size() <= 30 && (data.dailyQuestClaimed.size() == 0 || data.dailyQuestClaimed[0] is string)))
+        && (!('achievementsClaimed' in data) || (data.achievementsClaimed is list && data.achievementsClaimed.size() <= 40 && (data.achievementsClaimed.size() == 0 || data.achievementsClaimed[0] is string)))
+        && (!('petDogExpDayKey' in data) || (data.petDogExpDayKey is string && data.petDogExpDayKey.size() <= 20))
+        && (!('petDogExpCount' in data) || (data.petDogExpCount is number && data.petDogExpCount >= 0 && data.petDogExpCount <= 50))
+        && (!('settings' in data) || (data.settings is map && data.settings.size() <= 20))
+        && (!('lastTradeId' in data) || (data.lastTradeId is string && isValidId(data.lastTradeId)))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicFarm(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'farmName', 'level', 'unlockedZones', 'items', 'roadside', 'likesCount', 'watersCount', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'username', 'displayName', 'farmName', 'level', 'unlockedZones', 'items', 'roadside', 'likesCount', 'watersCount', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && (!('username' in data) || isValidUsername(data.username))
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 50
+        && data.level is number && data.level >= 1 && data.level <= 500
+        && data.unlockedZones is list && data.unlockedZones.size() <= 20 && (data.unlockedZones.size() == 0 || data.unlockedZones[0] is string)
+        && data.items is list && data.items.size() <= 350 && (data.items.size() == 0 || data.items[0] is map)
+        && data.roadside is list && data.roadside.size() <= 24
+        && data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 10000000
+        && data.watersCount is number && data.watersCount >= 0 && data.watersCount <= 10000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFarmInteraction(data, interId, targetUserId) {
+      return data.keys().hasAll(['id', 'actorUid', 'targetUid', 'action', 'dayKey', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'targetUid', 'action', 'dayKey', 'createdAt'])
+        && data.id is string && data.id == interId && isValidId(data.id)
+        && data.actorUid is string && isValidId(data.actorUid)
+        && data.targetUid is string && data.targetUid == targetUserId && isValidId(data.targetUid)
+        && data.action in ['like', 'water']
+        && data.dayKey is string && data.dayKey.size() >= 1 && data.dayKey.size() <= 20
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGuestbookEntry(data, entryId, targetUserId) {
+      return data.keys().hasAll(['id', 'targetUid', 'fromUserId', 'fromUsername', 'fromName', 'sticker', 'message', 'createdAt'])
+        && data.keys().hasOnly(['id', 'targetUid', 'fromUserId', 'fromUsername', 'fromName', 'sticker', 'message', 'createdAt'])
+        && data.id is string && data.id == entryId && isValidId(data.id)
+        && data.targetUid is string && data.targetUid == targetUserId && isValidId(data.targetUid)
+        && data.fromUserId is string && isValidId(data.fromUserId)
+        && isValidUsername(data.fromUsername)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 40
+        && data.sticker is string && data.sticker.size() >= 1 && data.sticker.size() <= 24 && data.sticker.matches('^[a-z0-9_]+$')
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBlockedUser(data, blockedUid) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'farmName', 'friendCode', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'farmName', 'friendCode', 'createdAt'])
+        && data.uid is string && data.uid == blockedUid && isValidId(data.uid)
+        && isValidUsername(data.username)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 50
+        && data.friendCode is string && data.friendCode.size() >= 4 && data.friendCode.size() <= 16 && data.friendCode.matches('^[A-Z0-9-]+$')
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFriendRequest(data, pairId) {
+      return data.keys().hasAll(['id', 'members', 'fromUid', 'fromUsername', 'fromName', 'fromFarmName', 'fromCode', 'fromLevel', 'toUid', 'toUsername', 'toName', 'toFarmName', 'toCode', 'toLevel', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'members', 'fromUid', 'fromUsername', 'fromName', 'fromFarmName', 'fromCode', 'fromLevel', 'toUid', 'toUsername', 'toName', 'toFarmName', 'toCode', 'toLevel', 'status', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == pairId && isValidId(data.id)
+        && data.members is list && data.members.size() == 2 && data.members[0] is string && data.members[1] is string
+        && data.members[0] < data.members[1]
+        && pairId == data.members[0] + '_' + data.members[1]
+        && data.fromUid is string && isValidId(data.fromUid) && data.fromUid in data.members
+        && data.toUid is string && isValidId(data.toUid) && data.toUid in data.members
+        && data.fromUid != data.toUid
+        && isValidUsername(data.fromUsername)
+        && isValidUsername(data.toUsername)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 40
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 40
+        && data.fromFarmName is string && data.fromFarmName.size() >= 1 && data.fromFarmName.size() <= 50
+        && data.toFarmName is string && data.toFarmName.size() >= 1 && data.toFarmName.size() <= 50
+        && data.fromCode is string && data.fromCode.size() >= 4 && data.fromCode.size() <= 16 && data.fromCode.matches('^[A-Z0-9-]+$')
+        && data.toCode is string && data.toCode.size() >= 4 && data.toCode.size() <= 16 && data.toCode.matches('^[A-Z0-9-]+$')
+        && data.fromLevel is number && data.fromLevel >= 1 && data.fromLevel <= 500
+        && data.toLevel is number && data.toLevel >= 1 && data.toLevel <= 500
+        && data.status in ['pending', 'accepted']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOnlinePresence(data, userId) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'farmName', 'level', 'room', 'lastActiveAt'])
+        && data.keys().hasOnly(['uid', 'username', 'displayName', 'farmName', 'level', 'likesCount', 'ordersCompleted', 'zonesUnlocked', 'room', 'lastActiveAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && isValidUsername(data.username)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 50
+        && data.level is number && data.level >= 1 && data.level <= 500
+        && (!('likesCount' in data) || (data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 10000000))
+        && (!('ordersCompleted' in data) || (data.ordersCompleted is number && data.ordersCompleted >= 0 && data.ordersCompleted <= 10000000))
+        && (!('zonesUnlocked' in data) || (data.zonesUnlocked is number && data.zonesUnlocked >= 1 && data.zonesUnlocked <= 20))
+        && data.room is string && data.room.size() >= 1 && data.room.size() <= 64 && data.room.matches('^[a-zA-Z0-9_:-]+$')
+        && data.lastActiveAt is timestamp;
+    }
+
+    function isValidChatMessage(data, msgId) {
+      return data.keys().hasAll(['id', 'authorId', 'authorName', 'authorUsername', 'text', 'isAdmin', 'createdAt'])
+        && data.keys().hasOnly(['id', 'authorId', 'authorName', 'authorUsername', 'text', 'isAdmin', 'createdAt'])
+        && data.id is string && data.id == msgId && isValidId(data.id)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 40
+        && isValidUsername(data.authorUsername)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 240
+        && data.isAdmin is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTradeOffer(offer) {
+      return offer is map
+        && offer.keys().hasAll(['coins', 'products', 'materials', 'decor'])
+        && offer.keys().hasOnly(['coins', 'products', 'materials', 'decor'])
+        && offer.coins is number && offer.coins >= 0 && offer.coins <= 100000000
+        && offer.products is map && offer.products.size() <= 12
+        && offer.materials is map && offer.materials.size() <= 6
+        && offer.decor is map && offer.decor.size() <= 10;
+    }
+
+    function isValidTrade(data, tradeId) {
+      return data.keys().hasAll(['id', 'participants', 'fromUid', 'fromUsername', 'fromName', 'toUid', 'toUsername', 'toName', 'fromOffer', 'toOffer', 'fromAccepted', 'toAccepted', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'participants', 'fromUid', 'fromUsername', 'fromName', 'toUid', 'toUsername', 'toName', 'fromOffer', 'toOffer', 'fromAccepted', 'toAccepted', 'status', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == tradeId && isValidId(data.id)
+        && data.participants is list && data.participants.size() == 2 && data.participants[0] is string && data.participants[1] is string
+        && data.fromUid is string && isValidId(data.fromUid) && data.participants[0] == data.fromUid
+        && data.toUid is string && isValidId(data.toUid) && data.participants[1] == data.toUid
+        && data.fromUid != data.toUid
+        && isValidUsername(data.fromUsername)
+        && isValidUsername(data.toUsername)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 40
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 40
+        && isValidTradeOffer(data.fromOffer)
+        && isValidTradeOffer(data.toOffer)
+        && data.fromAccepted is bool
+        && data.toAccepted is bool
+        && data.status in ['open', 'completed', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketListing(data, listingId) {
+      return data.keys().hasAll(['id', 'sellerId', 'sellerName', 'sellerUsername', 'productId', 'qty', 'price', 'status', 'buyerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'sellerId', 'sellerName', 'sellerUsername', 'itemCategory', 'itemId', 'productId', 'qty', 'price', 'status', 'buyerId', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == listingId && isValidId(data.id)
+        && data.sellerId is string && isValidId(data.sellerId)
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 40
+        && isValidUsername(data.sellerUsername)
+        && (!('itemCategory' in data) || data.itemCategory in ['product', 'material', 'decor'])
+        && (!('itemId' in data) || (data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 40 && data.itemId.matches('^[a-z0-9_]+$')))
+        && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 40 && data.productId.matches('^[a-z0-9_]+$')
+        && data.qty is number && data.qty >= 1 && data.qty <= 999
+        && data.price is number && data.price >= 1 && data.price <= 10000000
+        && data.status in ['active', 'sold', 'cancelled']
+        && data.buyerId is string && data.buyerId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMarketPayout(data, listingId) {
+      return data.keys().hasAll(['listingId', 'sellerId', 'buyerId', 'buyerName', 'itemCategory', 'itemId', 'qty', 'amount', 'claimed', 'createdAt'])
+        && data.keys().hasOnly(['listingId', 'sellerId', 'buyerId', 'buyerName', 'itemCategory', 'itemId', 'qty', 'amount', 'claimed', 'createdAt', 'claimedAt'])
+        && data.listingId is string && data.listingId == listingId && isValidId(data.listingId)
+        && data.sellerId is string && isValidId(data.sellerId)
+        && data.buyerId is string && isValidId(data.buyerId)
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 40
+        && data.itemCategory in ['product', 'material', 'decor']
+        && data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 40 && data.itemId.matches('^[a-z0-9_]+$')
+        && data.qty is number && data.qty >= 1 && data.qty <= 999
+        && data.amount is number && data.amount >= 1 && data.amount <= 10000000
+        && data.claimed is bool
+        && data.createdAt is timestamp
+        && (!('claimedAt' in data) || data.claimedAt is timestamp);
+    }
+
+    function isValidAnnouncement(data, annId) {
+      return data.keys().hasAll(['id', 'message', 'byName', 'tone', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'message', 'byName', 'tone', 'active', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == annId && isValidId(data.id)
+        && data.message is string && data.message.size() <= 240
+        && data.byName is string && data.byName.size() >= 1 && data.byName.size() <= 40
+        && data.tone in ['info', 'gold', 'warn']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.grantedAt is timestamp;
+    }
+
+    function isValidAdminAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorEmail', 'action', 'detail', 'createdAt'])
+        && data.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'action', 'detail', 'createdAt'])
+        && data.id is string && data.id == logId && isValidId(data.id)
+        && data.actorUid is string && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() <= 200
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 64
+        && data.detail is string && data.detail.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    // ---------- 0. Unique Username Reservations (Case-insensitive) ----------
+    match /usernames/{username} {
+      // Single-doc lookup allowed during signup uniqueness check; NO collection listing (anti-scrape)
+      allow get: if isValidUsername(username);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidUsernameReservation(incoming(), username)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- 1. Private User Accounts (PII Isolated) ----------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().role == 'player'
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserPrivate(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'farmName', 'username', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /blocked/{blockedUid} {
+        allow get: if isValidId(userId) && isValidId(blockedUid) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit <= 50;
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(blockedUid)
+          && isOwner(userId)
+          && userId != blockedUid
+          && isValidBlockedUser(incoming(), blockedUid)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(blockedUid) && isOwner(userId);
+      }
+    }
+
+    // ---------- 1b. Friend Requests & Friendships (Sorted Pair ID) ----------
+    match /friendRequests/{pairId} {
+      allow get: if isSignedIn()
+        && isValidId(pairId)
+        && (
+          isAdmin()
+          || (resource != null && request.auth.uid in existing().members)
+          || (resource == null && (
+            pairId.matches('^' + request.auth.uid + '_[a-zA-Z0-9_-]+$')
+            || pairId.matches('^[a-zA-Z0-9_-]+_' + request.auth.uid + '$')
+          ))
+        );
+      allow list: if isSignedIn() && request.query.limit <= 100 && request.auth.uid in resource.data.members;
+      allow create: if isSignedIn()
+        && isValidId(pairId)
+        && isValidFriendRequest(incoming(), pairId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(pairId)
+        && isValidFriendRequest(incoming(), pairId)
+        && existing().status == 'pending'
+        && existing().toUid == request.auth.uid
+        && incoming().status == 'accepted'
+        && incoming().id == existing().id
+        && incoming().members == existing().members
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(pairId) && (request.auth.uid in existing().members || isAdmin());
+    }
+
+    // ---------- 2. Public Profiles & Live Leaderboard (No PII) ----------
+    match /publicProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && request.query.limit <= 50 && resource.data.level >= 1;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().likesCount == 0
+        && (!('watersCount' in incoming()) || incoming().watersCount == 0)
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().likesCount == existing().likesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'farmName', 'level', 'coins', 'ordersCompleted', 'harvests', 'zonesUnlocked', 'updatedAt'])
+          ) ||
+          // Action: Another signed-in player increments likesCount/watersCount by +1 alongside publicFarm update
+          (
+            request.auth.uid != userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'watersCount', 'updatedAt'])
+            && incoming().likesCount >= existing().likesCount
+            && incoming().likesCount <= existing().likesCount + 1
+            && (
+              (!('watersCount' in existing()) && (!('watersCount' in incoming()) || incoming().watersCount <= 1))
+              || ('watersCount' in existing() && incoming().watersCount >= existing().watersCount && incoming().watersCount <= existing().watersCount + 1)
+            )
+          )
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // ---------- 3. Private Cloud Farm Save (Owner + Atomic Dual-Confirmed P2P Trade Only) ----------
+    match /farms/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPrivateFarmSave(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidPrivateFarmSave(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'level', 'exp', 'coins', 'diamonds', 'siloCapacity', 'barnCapacity',
+              'unlockedZones', 'inventory', 'materials', 'storedDecor', 'items',
+              'roadside', 'stats', 'dailyQuestDayKey', 'dailyQuestProgress',
+              'dailyQuestClaimed', 'achievementsClaimed', 'petDogExpDayKey',
+              'petDogExpCount', 'settings', 'lastTradeId', 'updatedAt'
+            ])
+          ) ||
+          // Action: Counterparty settles an atomic, both-accepted P2P trade in the exact same transaction
+          (
+            request.auth.uid != userId
+            && 'lastTradeId' in incoming()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'inventory', 'materials', 'storedDecor', 'lastTradeId', 'updatedAt'])
+            && get(/databases/$(database)/documents/trades/$(incoming().lastTradeId)).data.status == 'open'
+            && get(/databases/$(database)/documents/trades/$(incoming().lastTradeId)).data.fromAccepted == true
+            && get(/databases/$(database)/documents/trades/$(incoming().lastTradeId)).data.toAccepted == true
+            && userId in get(/databases/$(database)/documents/trades/$(incoming().lastTradeId)).data.participants
+            && request.auth.uid in get(/databases/$(database)/documents/trades/$(incoming().lastTradeId)).data.participants
+            && getAfter(/databases/$(database)/documents/trades/$(incoming().lastTradeId)).data.status == 'completed'
+          )
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // ---------- 4. Public Visitable Farm Layout & Daily Interaction Guard ----------
+    match /publicFarms/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && request.query.limit <= 50 && resource.data.level >= 1;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicFarm(incoming(), userId)
+        && incoming().likesCount == 0
+        && incoming().watersCount == 0
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidPublicFarm(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().likesCount == existing().likesCount
+            && incoming().watersCount == existing().watersCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'farmName', 'level', 'unlockedZones', 'items', 'roadside', 'updatedAt'])
+          ) ||
+          // Action: Another signed-in player likes or waters (+1 max)
+          (
+            request.auth.uid != userId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'watersCount', 'updatedAt'])
+            && incoming().likesCount >= existing().likesCount
+            && incoming().likesCount <= existing().likesCount + 1
+            && incoming().watersCount >= existing().watersCount
+            && incoming().watersCount <= existing().watersCount + 1
+            && (incoming().likesCount == existing().likesCount + 1 || incoming().watersCount == existing().watersCount + 1)
+          )
+        );
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      match /interactions/{interId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(interId);
+        allow list: if isSignedIn() && isValidId(userId) && resource.data.actorUid == request.auth.uid;
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(interId)
+          && userId != request.auth.uid
+          && isValidFarmInteraction(incoming(), interId, userId)
+          && incoming().actorUid == request.auth.uid
+          && interId == incoming().actorUid + '_' + incoming().dayKey + '_' + incoming().action
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/publicFarms/$(userId));
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(interId);
+      }
+
+      match /guestbook/{entryId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(entryId);
+        allow list: if isSignedIn() && isValidId(userId) && request.query.limit <= 40 && resource.data.createdAt >= timestamp.date(1970, 1, 1);
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidGuestbookEntry(incoming(), entryId, userId)
+          && incoming().fromUserId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/publicFarms/$(userId));
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(entryId) && (existing().fromUserId == request.auth.uid || isOwner(userId) || isAdmin());
+      }
+    }
+
+    // ---------- 5. Online Presence ----------
+    match /onlinePresence/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && request.query.limit <= 50 && resource.data.lastActiveAt >= timestamp.date(1970, 1, 1);
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidOnlinePresence(incoming(), userId)
+        && incoming().lastActiveAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidOnlinePresence(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().lastActiveAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'farmName', 'level', 'likesCount', 'ordersCompleted', 'zonesUnlocked', 'room', 'lastActiveAt']);
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // ---------- 6. Global Chat (Immutable) ----------
+    match /globalChat/{msgId} {
+      allow get: if isSignedIn() && isValidId(msgId);
+      allow list: if isSignedIn() && request.query.limit <= 60 && resource.data.createdAt >= timestamp.date(1970, 1, 1);
+      allow create: if isSignedIn()
+        && isValidId(msgId)
+        && isValidChatMessage(incoming(), msgId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && (incoming().isAdmin == false || isAdmin());
+      allow update: if false;
+      allow delete: if isValidId(msgId) && isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
+    }
+
+    // ---------- 7. Real-Time P2P Direct Trading (2-Step Confirmation + Terminal Lock) ----------
+    match /trades/{tradeId} {
+      allow get: if isSignedIn() && isValidId(tradeId) && (request.auth.uid in existing().participants || isAdmin());
+      allow list: if isSignedIn() && request.query.limit <= 30 && request.auth.uid in resource.data.participants;
+      allow create: if isSignedIn()
+        && isValidId(tradeId)
+        && isValidTrade(incoming(), tradeId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().fromAccepted == false
+        && incoming().toAccepted == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(tradeId)
+        && isValidTrade(incoming(), tradeId)
+        && incoming().id == existing().id
+        && incoming().participants == existing().participants
+        && incoming().fromUid == existing().fromUid
+        && incoming().toUid == existing().toUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status == 'open'
+        && request.auth.uid in existing().participants
+        && (
+          // Action 1: Initiator updates own offer (resets both accept flags)
+          (request.auth.uid == existing().fromUid
+            && incoming().status == 'open'
+            && incoming().fromAccepted == false
+            && incoming().toAccepted == false
+            && incoming().toOffer == existing().toOffer
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fromOffer', 'fromAccepted', 'toAccepted', 'updatedAt'])) ||
+          // Action 2: Recipient updates own offer (resets both accept flags)
+          (request.auth.uid == existing().toUid
+            && incoming().status == 'open'
+            && incoming().fromAccepted == false
+            && incoming().toAccepted == false
+            && incoming().fromOffer == existing().fromOffer
+            && incoming().diff(existing()).affectedKeys().hasOnly(['toOffer', 'fromAccepted', 'toAccepted', 'updatedAt'])) ||
+          // Action 3: Initiator toggles acceptance
+          (request.auth.uid == existing().fromUid
+            && incoming().status == 'open'
+            && incoming().fromOffer == existing().fromOffer
+            && incoming().toOffer == existing().toOffer
+            && incoming().toAccepted == existing().toAccepted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fromAccepted', 'updatedAt'])) ||
+          // Action 4: Recipient toggles acceptance
+          (request.auth.uid == existing().toUid
+            && incoming().status == 'open'
+            && incoming().fromOffer == existing().fromOffer
+            && incoming().toOffer == existing().toOffer
+            && incoming().fromAccepted == existing().fromAccepted
+            && incoming().diff(existing()).affectedKeys().hasOnly(['toAccepted', 'updatedAt'])) ||
+          // Action 5: Finalize trade atomically (requires both previously accepted)
+          (existing().fromAccepted == true
+            && existing().toAccepted == true
+            && incoming().status == 'completed'
+            && incoming().fromOffer == existing().fromOffer
+            && incoming().toOffer == existing().toOffer
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          // Action 6: Either participant cancels an open trade
+          (incoming().status == 'cancelled'
+            && incoming().fromAccepted == false
+            && incoming().toAccepted == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fromAccepted', 'toAccepted', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(tradeId);
+    }
+
+    // ---------- 8. Global Market (Action-Based + Terminal State Lock) ----------
+    match /globalMarket/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId);
+      allow list: if isSignedIn() && request.query.limit <= 50 && resource.data.status in ['active', 'sold', 'cancelled'];
+      allow create: if isSignedIn()
+        && isValidId(listingId)
+        && isValidMarketListing(incoming(), listingId)
+        && incoming().sellerId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().buyerId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(listingId)
+        && isValidMarketListing(incoming(), listingId)
+        && incoming().id == existing().id
+        && incoming().sellerId == existing().sellerId
+        && incoming().productId == existing().productId
+        && incoming().qty == existing().qty
+        && incoming().price == existing().price
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().status == 'active' && (
+              // Action 1: Seller cancels own listing
+              (existing().sellerId == request.auth.uid
+                && incoming().status == 'cancelled'
+                && incoming().buyerId == existing().buyerId
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+              // Action 2: Another player buys listing atomically alongside payout escrow creation
+              (existing().sellerId != request.auth.uid
+                && incoming().status == 'sold'
+                && incoming().buyerId == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'buyerId', 'updatedAt'])
+                && existsAfter(/databases/$(database)/documents/marketPayouts/$(listingId)))
+            )
+          )
+        );
+      allow delete: if isValidId(listingId) && isSignedIn() && (isAdmin() || (existing().sellerId == request.auth.uid && existing().status == 'active'));
+    }
+
+    // ---------- 9. Market Seller Payout Escrow (Anti-Dupe Offline Payout) ----------
+    match /marketPayouts/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId) && (resource == null || existing().sellerId == request.auth.uid || existing().buyerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && request.query.limit <= 30 && resource.data.sellerId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(listingId)
+        && isValidMarketPayout(incoming(), listingId)
+        && incoming().buyerId == request.auth.uid
+        && incoming().claimed == false
+        && incoming().createdAt == request.time
+        && get(/databases/$(database)/documents/globalMarket/$(listingId)).data.status == 'active'
+        && get(/databases/$(database)/documents/globalMarket/$(listingId)).data.sellerId == incoming().sellerId
+        && get(/databases/$(database)/documents/globalMarket/$(listingId)).data.price == incoming().amount
+        && get(/databases/$(database)/documents/globalMarket/$(listingId)).data.qty == incoming().qty
+        && get(/databases/$(database)/documents/globalMarket/$(listingId)).data.productId == incoming().itemId
+        && getAfter(/databases/$(database)/documents/globalMarket/$(listingId)).data.status == 'sold'
+        && getAfter(/databases/$(database)/documents/globalMarket/$(listingId)).data.buyerId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(listingId)
+        && isValidMarketPayout(incoming(), listingId)
+        && existing().sellerId == request.auth.uid
+        && existing().claimed == false
+        && incoming().claimed == true
+        && incoming().claimedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'claimedAt']);
+      allow delete: if isAdmin() && isValidId(listingId);
+    }
+
+    // ---------- 10. Live Announcements (Admin Only Write) ----------
+    match /announcements/{annId} {
+      allow get: if isSignedIn() && isValidId(annId);
+      allow list: if isSignedIn() && request.query.limit <= 20 && resource.data.active == true;
+      allow create: if isAdmin()
+        && isValidId(annId)
+        && isValidAnnouncement(incoming(), annId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(annId)
+        && isValidAnnouncement(incoming(), annId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['message', 'byName', 'tone', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(annId);
+    }
+
+    // ---------- 11. Admin Allowlist (Admin Only) ----------
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(uid)
+        && isValidAdminRecord(incoming(), uid)
+        && incoming().grantedAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    // ---------- 12. Admin Audit Logs (Append-Only, Admin Only) ----------
+    match /adminAuditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidAdminAuditLog(incoming(), logId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

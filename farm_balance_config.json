@@ -1,0 +1,241 @@
+{
+  "meta": {
+    "version": "2.0.0",
+    "saveVersion": 2,
+    "clockSource": "server_utc",
+    "timeCycle": {
+      "dayCycleSeconds": 300,
+      "phaseDurationSeconds": 100,
+      "phases": ["morning", "noon", "evening"],
+      "weatherCycleSeconds": 1200,
+      "allowSpeedUpButtons": false
+    },
+    "pens": {
+      "maxAnimalsPerPen": 4,
+      "maxFishPerPond": 4
+    },
+    "mutation": {
+      "multipliers": [1, 2, 3, 4],
+      "maxChance": 0.85,
+      "tierWeightsWhenMutated": {
+        "2": 65,
+        "3": 27,
+        "4": 8
+      }
+    }
+  },
+  "weathers": {
+    "rain": {
+      "id": "rain",
+      "label": "ฝนตก",
+      "effectShort": "รดน้ำอัตโนมัติ · พืชโตไว -20% · โอกาสกลายพันธุ์ +12%",
+      "growthTimeMultiplier": 0.8,
+      "fishCycleMultiplier": 0.85,
+      "mutationChanceBonus": 0.12,
+      "expMultiplier": 1.05,
+      "coinBonusMult": 1.0,
+      "favoredCrops": ["mushroom"],
+      "favoredGrowthMultiplier": 0.7,
+      "cropWateringMode": "auto_watered",
+      "accentColor": "#5da6e8"
+    },
+    "snow": {
+      "id": "snow",
+      "label": "หิมะตก",
+      "effectShort": "ปกคลุมหิมะ · พืชโตช้า +15% · ดรอปของอัปเกรดสูงขึ้น",
+      "growthTimeMultiplier": 1.15,
+      "fishCycleMultiplier": 1.1,
+      "mutationChanceBonus": 0.18,
+      "expMultiplier": 1.1,
+      "coinBonusMult": 1.0,
+      "favoredCrops": ["pumpkin"],
+      "favoredGrowthMultiplier": 0.85,
+      "cropWateringMode": "frost_chilled",
+      "accentColor": "#98d2eb"
+    },
+    "spring": {
+      "id": "spring",
+      "label": "ฤดูใบไม้ผลิ",
+      "effectShort": "ดอกไม้บาน · โอกาสกลายพันธุ์ +15% · EXP +15%",
+      "growthTimeMultiplier": 0.88,
+      "fishCycleMultiplier": 0.92,
+      "mutationChanceBonus": 0.15,
+      "expMultiplier": 1.15,
+      "coinBonusMult": 1.05,
+      "favoredCrops": ["pumpkin", "mushroom", "watermelon"],
+      "favoredGrowthMultiplier": 0.82,
+      "cropWateringMode": "normal",
+      "accentColor": "#f08db4"
+    },
+    "heat": {
+      "id": "heat",
+      "label": "ร้อน",
+      "effectShort": "แดดจ้า · พืชทนร้อนโตไว -25% · ขายโบนัส +10%",
+      "growthTimeMultiplier": 1.05,
+      "fishCycleMultiplier": 1.0,
+      "mutationChanceBonus": 0.1,
+      "expMultiplier": 1.0,
+      "coinBonusMult": 1.1,
+      "favoredCrops": ["watermelon", "pumpkin"],
+      "favoredGrowthMultiplier": 0.75,
+      "cropWateringMode": "frequent_water",
+      "accentColor": "#f0a236"
+    }
+  },
+  "crops": {
+    "pumpkin": {
+      "id": "pumpkin",
+      "name": "ฟักทอง",
+      "enName": "Pumpkin",
+      "unlockLevel": 2,
+      "seedCost": 10,
+      "growSeconds": 65,
+      "baseSellPrice": 28,
+      "expPerPlot": 12,
+      "baseMutationChance": 0.18,
+      "favoredWeather": "snow",
+      "favoredWeatherBonus": 0.22,
+      "mutationLabels": {
+        "1": "ฟักทองปกติ",
+        "2": "ฟักทองน้ำค้างแข็ง",
+        "3": "ฟักทองทองคำ",
+        "4": "ฟักทองจักรพรรดิ"
+      }
+    },
+    "mushroom": {
+      "id": "mushroom",
+      "name": "เห็ด",
+      "enName": "Mushroom",
+      "unlockLevel": 3,
+      "seedCost": 14,
+      "growSeconds": 50,
+      "baseSellPrice": 34,
+      "expPerPlot": 14,
+      "baseMutationChance": 0.2,
+      "favoredWeather": "rain",
+      "favoredWeatherBonus": 0.25,
+      "mutationLabels": {
+        "1": "เห็ดป่าปกติ",
+        "2": "เห็ดละอองฝน",
+        "3": "เห็ดเรืองแสง",
+        "4": "เห็ดคริสตัลสายรุ้ง"
+      }
+    },
+    "watermelon": {
+      "id": "watermelon",
+      "name": "แตงโม",
+      "enName": "Watermelon",
+      "unlockLevel": 4,
+      "seedCost": 18,
+      "growSeconds": 80,
+      "baseSellPrice": 44,
+      "expPerPlot": 18,
+      "baseMutationChance": 0.16,
+      "favoredWeather": "heat",
+      "favoredWeatherBonus": 0.24,
+      "mutationLabels": {
+        "1": "แตงโมหวานฉ่ำ",
+        "2": "แตงโมอาบแดด",
+        "3": "แตงโมทับทิม",
+        "4": "แตงโมสุริยันทองคำ"
+      }
+    }
+  },
+  "animals": {
+    "fish": {
+      "id": "fish",
+      "name": "ปลาคาร์ปทอง (บ่อปลา)",
+      "unlockLevel": 2,
+      "cycleSeconds": 70,
+      "yieldPerAnimal": 1,
+      "baseSellPrice": 26,
+      "expPerAnimal": 9,
+      "upgradeDropChance": 0.18,
+      "upgradePool": ["screw", "plank", "tape"]
+    },
+    "sheep": {
+      "id": "sheep",
+      "name": "แกะขนฟู (คอกแกะ)",
+      "unlockLevel": 3,
+      "cycleSeconds": 90,
+      "yieldPerAnimal": 1,
+      "baseSellPrice": 38,
+      "expPerAnimal": 12,
+      "upgradeDropChance": 0.22,
+      "upgradePool": ["screw", "plank", "tape"]
+    },
+    "turkey": {
+      "id": "turkey",
+      "name": "ไก่งวง (คอกไก่งวง)",
+      "unlockLevel": 4,
+      "cycleSeconds": 105,
+      "yieldPerAnimal": 1,
+      "baseSellPrice": 48,
+      "expPerAnimal": 15,
+      "upgradeDropChance": 0.25,
+      "upgradePool": ["screw", "plank", "tape"]
+    }
+  },
+  "dailyQuests": {
+    "resetIntervalSeconds": 86400,
+    "resetTimezone": "UTC",
+    "completionBonusThreshold": 5,
+    "completionBonusReward": {
+      "diamonds": 3,
+      "coins": 180,
+      "exp": 40
+    },
+    "quests": [
+      {
+        "id": "dq_seasonal_harvest",
+        "title": "เก็บเกี่ยวพืชตามฤดูกาล",
+        "desc": "เก็บเกี่ยวผักหรือพืชฤดูกาลครบ 6 ครั้ง",
+        "metric": "harvests",
+        "target": 6,
+        "diamondReward": 2,
+        "coinReward": 90,
+        "expReward": 20
+      },
+      {
+        "id": "dq_mutation_hunt",
+        "title": "นักล่าพืชกลายพันธุ์",
+        "desc": "เก็บเกี่ยวพืชติดสถานะพิเศษ (x2 ขึ้นไป) ครบ 2 ครั้ง",
+        "metric": "mutationsFound",
+        "target": 2,
+        "diamondReward": 3,
+        "coinReward": 110,
+        "expReward": 28
+      },
+      {
+        "id": "dq_pen_4",
+        "title": "คนเลี้ยงสัตว์มือทอง",
+        "desc": "เก็บผลผลิตจากคอกสัตว์ครบ 4 ชิ้น",
+        "metric": "animalCollected",
+        "target": 4,
+        "diamondReward": 2,
+        "coinReward": 95,
+        "expReward": 24
+      },
+      {
+        "id": "dq_fish_4",
+        "title": "ชาวประมงบ่อปลาสุขใจ",
+        "desc": "เก็บปลาจากบ่อเลี้ยงปลาครบ 4 ตัว",
+        "metric": "fishCollected",
+        "target": 4,
+        "diamondReward": 2,
+        "coinReward": 100,
+        "expReward": 24
+      },
+      {
+        "id": "dq_xmas_truck",
+        "title": "ขบวนรถบรรทุกคริสต์มาส",
+        "desc": "ส่งออเดอร์ด้วยรถบรรทุกส่งของ 2 เที่ยว",
+        "metric": "ordersCompleted",
+        "target": 2,
+        "diamondReward": 3,
+        "coinReward": 140,
+        "expReward": 30
+      }
+    ]
+  }
+}

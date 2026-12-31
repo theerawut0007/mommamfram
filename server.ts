@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
@@ -5,6 +6,24 @@ import path from 'path';
 import express, { Request, Response, NextFunction } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
+import {
+  closeNeonPool,
+  flushNeonPersist,
+  getBankAccountFromNeon,
+  getServerConfigValue,
+  initNeonSchema,
+  isNeonConfigured,
+  isValidStoreKey,
+  loadHydratedDbFromNeon,
+  pingNeon,
+  scheduleNeonPersist,
+  setBankAccountInNeon,
+  setServerConfigValue,
+  type NeonHydratedDb,
+  type NeonMarketPayoutRow,
+  type NeonTradeOffer,
+  type NeonTradeRow,
+} from './src/db/neon.ts';
 import { DAILY_REWARDS, WEATHER_CYCLE_SEC, computeWorldClock } from './src/shared/worldClock.ts';
 import {
   MATERIALS,
@@ -95,6 +114,8 @@ export interface MarketListing {
   sellerId: string;
   sellerName: string;
   sellerUsername: string;
+  itemCategory?: 'product' | 'material' | 'decor';
+  itemId?: string;
   productId: ProductId;
   qty: number;
   price: number;
@@ -233,6 +254,8 @@ interface PersistedDb {
   chat: ChatMessage[];
   directMessages?: ServerDirectMessage[];
   market: MarketListing[];
+  marketPayouts?: NeonMarketPayoutRow[];
+  trades?: NeonTradeRow[];
   auditLogs: AdminAuditEntry[];
   announcement: ServerAnnouncement | null;
   economyConfig: GlobalEconomyConfig;
@@ -407,6 +430,11 @@ const ADMIN_PIN_MAX_ATTEMPTS = 3;
 const ADMIN_PIN_LOCKOUT_MS = 60_000;
 
 function getAuthorizedAdminEntries(): Array<{ email: string; expectedPin: string }> {
+  const envEmail = (process.env.ADMIN_PORTAL_EMAIL || '').trim().toLowerCase();
+  const envPin = normalizeAdminPin(process.env.ADMIN_PORTAL_PIN || '');
+  if (envEmail && /^\d{6}$/.test(envPin)) {
+    return [{ email: envEmail, expectedPin: envPin }];
+  }
   return DEFAULT_ADMIN_PORTAL_EMAILS.map((email) => ({
     email,
     expectedPin: DEFAULT_ADMIN_PORTAL_PIN,
@@ -858,6 +886,8 @@ function loadDb(): PersistedDb {
             ? parsed.directMessages.slice(-MAX_DIRECT_MESSAGES)
             : [],
           market: Array.isArray(parsed.market) ? parsed.market.slice(-MAX_MARKET_LISTINGS) : [],
+          marketPayouts: Array.isArray(parsed.marketPayouts) ? parsed.marketPayouts.slice(-300) : [],
+          trades: Array.isArray(parsed.trades) ? parsed.trades.slice(-200) : [],
           auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs.slice(-MAX_AUDIT_LOGS) : [],
           announcement: parsed.announcement || null,
           economyConfig: sanitizeEconomyConfig(parsed.economyConfig),
@@ -891,6 +921,8 @@ function loadDb(): PersistedDb {
     ],
     directMessages: [],
     market: [],
+    marketPayouts: [],
+    trades: [],
     auditLogs: [],
     announcement: null,
     economyConfig: { ...DEFAULT_ECONOMY_CONFIG },
@@ -903,35 +935,160 @@ function loadDb(): PersistedDb {
 }
 
 let db: PersistedDb = loadDb();
+let dbBackendMode: 'neon' | 'memory' = 'memory';
+
+function ensureDbCollections() {
+  if (!Array.isArray(db.marketPayouts)) db.marketPayouts = [];
+  if (!Array.isArray(db.trades)) db.trades = [];
+  if (!Array.isArray(db.directMessages)) db.directMessages = [];
+}
+
+function buildNeonSnapshot(): NeonHydratedDb {
+  ensureDbCollections();
+  const nowSave = Date.now();
+  const persistedSessions: Record<string, SessionRecord> = {};
+  for (const [tokenHash, rec] of sessions.entries()) {
+    if (rec.expiresAtMs > nowSave) {
+      persistedSessions[tokenHash] = rec;
+    } else {
+      sessions.delete(tokenHash);
+    }
+  }
+  const persistedAdminSessions: Record<string, AdminSessionRecord> = {};
+  for (const [tokenHash, rec] of adminSessions.entries()) {
+    if (rec.expiresAtMs > nowSave) {
+      persistedAdminSessions[tokenHash] = rec;
+    } else {
+      adminSessions.delete(tokenHash);
+    }
+  }
+  return {
+    users: db.users as unknown as NeonHydratedDb['users'],
+    requests: db.requests,
+    chat: db.chat,
+    directMessages: (db.directMessages || []) as unknown as NeonHydratedDb['directMessages'],
+    market: db.market as unknown as NeonHydratedDb['market'],
+    marketPayouts: db.marketPayouts || [],
+    trades: db.trades || [],
+    auditLogs: db.auditLogs,
+    announcement: db.announcement as unknown as Record<string, unknown> | null,
+    economyConfig: db.economyConfig as unknown as Record<string, unknown>,
+    adminConfig: db.adminConfig,
+    sessions: persistedSessions,
+    adminSessions: persistedAdminSessions,
+  };
+}
+
+function ensureNpcNeighborsPresent() {
+  const ids = new Set(db.users.map((u) => u.id));
+  for (const npc of createNpcNeighbors()) {
+    if (!ids.has(npc.id)) {
+      db.users.push(npc);
+    } else {
+      const existing = db.users.find((u) => u.id === npc.id);
+      if (existing) {
+        if (!existing.farmState) existing.farmState = npc.farmState;
+        if (!existing.npcStand) {
+          const variant =
+            npc.id === NPC_LUNG_ID
+              ? 'lung'
+              : npc.id === 'npc_neighbor_sunny'
+                ? 'sunny'
+                : 'sakura';
+          existing.npcStand = buildNpcStand(variant, getCurrentStandBucket());
+        }
+        if (npc.id === NPC_LUNG_ID) {
+          existing.displayName = 'ลุงมอมแมม';
+          existing.farmName = 'ฟาร์มลุงมอมแมม';
+          existing.friendCode = 'NPC-LUNG';
+          existing.username = 'lung_mommaem';
+          existing.isNpc = true;
+        }
+      }
+    }
+  }
+  for (const u of db.users) {
+    ensureLungMommaemFriend(u);
+  }
+}
+
+async function hydrateFromNeonIfConfigured() {
+  if (!isNeonConfigured()) {
+    dbBackendMode = 'memory';
+    console.warn(
+      '[Neon DB] DATABASE_URL is not configured. Running in temporary in-memory mode (set DATABASE_URL for persistent Neon PostgreSQL storage).'
+    );
+    return;
+  }
+  await initNeonSchema();
+  const hydrated = await loadHydratedDbFromNeon();
+  if (!hydrated) return;
+
+  dbBackendMode = 'neon';
+  sessions.clear();
+  for (const [th, rec] of Object.entries(hydrated.sessions)) {
+    sessions.set(th, rec);
+  }
+  adminSessions.clear();
+  for (const [th, rec] of Object.entries(hydrated.adminSessions)) {
+    adminSessions.set(th, rec);
+  }
+
+  db = {
+    version: 2,
+    users: (hydrated.users as unknown as StoredUser[]) || [],
+    requests: hydrated.requests || [],
+    chat:
+      hydrated.chat.length > 0
+        ? hydrated.chat
+        : [
+            {
+              id: 'chat_welcome_1',
+              room: 'global',
+              fromUserId: 'system',
+              username: 'system',
+              displayName: 'Sunnyvale Server',
+              role: 'admin',
+              sticker: 'sun',
+              text: 'ยินดีต้อนรับสู่ระบบออนไลน์ Sunnyvale Farm 3D! ข้อมูลทั้งหมดจัดเก็บอย่างปลอดภัยบน Neon PostgreSQL',
+              createdAtMs: Date.now(),
+            },
+          ],
+    directMessages: (hydrated.directMessages as unknown as ServerDirectMessage[]) || [],
+    market: (hydrated.market as unknown as MarketListing[]) || [],
+    marketPayouts: hydrated.marketPayouts || [],
+    trades: hydrated.trades || [],
+    auditLogs: hydrated.auditLogs || [],
+    announcement: (hydrated.announcement as unknown as ServerAnnouncement | null) || null,
+    economyConfig: sanitizeEconomyConfig(hydrated.economyConfig),
+    adminConfig: hydrated.adminConfig || {
+      passcodeHash: null,
+      claimedByUserId: null,
+      claimedAtMs: null,
+    },
+  };
+
+  ensureNpcNeighborsPresent();
+  // Persist initial NPC seeds if DB was brand new
+  if (hydrated.users.length === 0) {
+    scheduleNeonPersist(buildNeonSnapshot);
+  }
+  console.log(`[Neon DB] Connected & hydrated (${db.users.length} accounts, ${db.market.length} market listings).`);
+}
 
 function saveDb() {
-  try {
-    const nowSave = Date.now();
-    const persistedSessions: Record<string, SessionRecord> = {};
-    for (const [tokenHash, rec] of sessions.entries()) {
-      if (rec.expiresAtMs > nowSave) {
-        persistedSessions[tokenHash] = rec;
-      } else {
-        sessions.delete(tokenHash);
-      }
-    }
-    const persistedAdminSessions: Record<string, AdminSessionRecord> = {};
-    for (const [tokenHash, rec] of adminSessions.entries()) {
-      if (rec.expiresAtMs > nowSave) {
-        persistedAdminSessions[tokenHash] = rec;
-      } else {
-        adminSessions.delete(tokenHash);
-      }
-    }
-    db.sessions = persistedSessions;
-    db.adminSessions = persistedAdminSessions;
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    const tmp = path.resolve(DATA_DIR, `store.${process.pid}.${Date.now()}.tmp`);
-    if (!tmp.startsWith(DATA_DIR + path.sep)) return;
-    fs.writeFileSync(tmp, JSON.stringify(db), 'utf8');
-    fs.renameSync(tmp, STORE_FILE);
-  } catch (err) {
-    console.error('Failed to persist store:', err);
+  if (dbBackendMode === 'neon' && isNeonConfigured()) {
+    scheduleNeonPersist(buildNeonSnapshot);
+    return;
+  }
+  // When DATABASE_URL is not configured (e.g. local preview before Render deploy), keep state in memory only.
+  // Never silently write to data/farm-server-store.json in production.
+  const nowSave = Date.now();
+  for (const [tokenHash, rec] of sessions.entries()) {
+    if (rec.expiresAtMs <= nowSave) sessions.delete(tokenHash);
+  }
+  for (const [tokenHash, rec] of adminSessions.entries()) {
+    if (rec.expiresAtMs <= nowSave) adminSessions.delete(tokenHash);
   }
 }
 
@@ -1434,17 +1591,42 @@ function issueAdminSession(userId: string, opts?: { adminEmail?: string; viaPinP
 }
 
 async function startServer() {
+  await hydrateFromNeonIfConfigured();
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '512kb' }));
+  app.use(express.json({ limit: '1mb' }));
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
+  // Render.com Health Check Endpoint (does not expose credentials or internal details)
+  app.get('/api/health', async (_req, res) => {
+    const neonActive = dbBackendMode === 'neon' && isNeonConfigured();
+    const dbOk = neonActive ? await pingNeon() : true;
+    res.status(dbOk ? 200 : 503).json({
+      ok: dbOk,
+      database: neonActive ? 'neon' : 'memory-preview',
+      timestamp: Date.now(),
+    });
+  });
+
   // Authoritative Server Time, 5-min Phase & 20-min Weather
   app.get('/api/time', (_req, res) => {
     res.json(computeWorldClock(Date.now()));
+  });
+
+  // Public username availability check (used during registration)
+  app.get('/api/auth/check-username', (req, res) => {
+    const raw = typeof req.query.u === 'string' ? req.query.u : '';
+    const u = sanitizeText(raw, 20).toLowerCase();
+    if (!isValidUsername(u)) {
+      res.json({ available: false, reason: 'invalid' });
+      return;
+    }
+    const taken = db.users.some((x) => x.username.toLowerCase() === u);
+    res.json({ available: !taken });
   });
 
   // Public multiplayer summary (safe metadata only)
@@ -1454,6 +1636,530 @@ async function startServer() {
       announcement: getActiveAnnouncement(),
       activeMarketCount: db.market.filter((m) => !m.sold).length,
       totalPlayers: db.users.filter((u) => !u.isNpc).length,
+    });
+  });
+
+  // --- EXTENDED MARKET (product | material | decor) + PAYOUTS ---
+  app.get('/api/market/ext', (_req, res) => {
+    res.json({
+      listings: getActiveMarketListings().map((m) => ({
+        ...m,
+        itemCategory: m.itemCategory || 'product',
+        itemId: m.itemId || m.productId,
+      })),
+    });
+  });
+
+  app.post('/api/market/ext/list', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    const rawCat = String(req.body?.itemCategory || 'product');
+    const itemCategory: 'product' | 'material' | 'decor' =
+      rawCat === 'material' || rawCat === 'decor' ? rawCat : 'product';
+    const itemId = sanitizeText(req.body?.itemId || req.body?.productId, 48).toLowerCase();
+    const qty = Math.max(1, Math.min(999, Math.round(Number(req.body?.qty) || 1)));
+    const price = Math.max(1, Math.min(100_000_000, Math.round(Number(req.body?.price) || 1)));
+    if (!itemId) {
+      res.status(400).json({ error: 'ระบุไอเท็มไม่ถูกต้อง' });
+      return;
+    }
+    const myActive = db.market.filter((m) => !m.sold && m.sellerId === me.id).length;
+    if (myActive >= 12) {
+      res.status(400).json({ error: 'ลงขายในตลาดได้สูงสุด 12 รายการพร้อมกัน' });
+      return;
+    }
+    const listing: MarketListing = {
+      id: `mkt_${crypto.randomUUID()}`,
+      sellerId: me.id,
+      sellerName: me.displayName,
+      sellerUsername: me.username,
+      itemCategory,
+      itemId,
+      productId: itemId as ProductId,
+      qty,
+      price,
+      createdAtMs: Date.now(),
+      sold: false,
+    };
+    db.market.unshift(listing);
+    if (db.market.length > MAX_MARKET_LISTINGS) {
+      db.market = db.market.slice(0, MAX_MARKET_LISTINGS);
+    }
+    saveDb();
+    broadcastAll({ type: 'market:updated', market: getActiveMarketListings() });
+    res.json({ ok: true, id: listing.id, listing });
+  });
+
+  app.post('/api/market/ext/:listingId/buy', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    const listingId = sanitizeText(req.params.listingId, 80);
+    const listing = db.market.find((m) => m.id === listingId);
+    if (!listing || listing.sold) {
+      res.status(404).json({ error: 'รายการนี้ขายออกไปแล้วหรือไม่พบรายการ' });
+      return;
+    }
+    if (listing.sellerId === me.id) {
+      res.status(400).json({ error: 'ไม่สามารถซื้อสินค้าของตัวเองได้' });
+      return;
+    }
+    const now = Date.now();
+    listing.sold = true;
+    listing.buyerId = me.id;
+    listing.buyerName = me.displayName;
+    listing.soldAtMs = now;
+
+    ensureDbCollections();
+    const payout: NeonMarketPayoutRow = {
+      listingId: listing.id,
+      sellerId: listing.sellerId,
+      buyerId: me.id,
+      buyerName: me.displayName,
+      itemCategory: listing.itemCategory || 'product',
+      itemId: listing.itemId || listing.productId,
+      qty: listing.qty,
+      amount: listing.price,
+      claimed: false,
+      createdAtMs: now,
+    };
+    db.marketPayouts!.unshift(payout);
+    if (db.marketPayouts!.length > 300) {
+      db.marketPayouts = db.marketPayouts!.slice(0, 300);
+    }
+    saveDb();
+    broadcastAll({ type: 'market:updated', market: getActiveMarketListings() });
+    notifyUser(listing.sellerId, {
+      tone: 'gold',
+      text: `${me.displayName} ซื้อของในตลาดโลกของคุณ (+${listing.price} เหรียญ รอรับรายได้)`,
+    });
+    res.json({ ok: true, payout });
+  });
+
+  app.delete('/api/market/ext/:listingId', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    const listingId = sanitizeText(req.params.listingId, 80);
+    const idx = db.market.findIndex((m) => m.id === listingId);
+    if (idx === -1) {
+      res.status(404).json({ error: 'ไม่พบรายการ' });
+      return;
+    }
+    const listing = db.market[idx];
+    if (listing.sellerId !== me.id && me.role !== 'admin') {
+      res.status(403).json({ error: 'ไม่มีสิทธิ์ยกเลิกรายการนี้' });
+      return;
+    }
+    db.market.splice(idx, 1);
+    saveDb();
+    broadcastAll({ type: 'market:updated', market: getActiveMarketListings() });
+    res.json({ ok: true, removed: listing });
+  });
+
+  app.get('/api/market/payouts', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    ensureDbCollections();
+    const payouts = db.marketPayouts!.filter((p) => p.sellerId === me.id && !p.claimed);
+    res.json({ payouts });
+  });
+
+  app.post('/api/market/payouts/:listingId/claim', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    ensureDbCollections();
+    const listingId = sanitizeText(req.params.listingId, 80);
+    const payout = db.marketPayouts!.find((p) => p.listingId === listingId && p.sellerId === me.id);
+    if (!payout) {
+      res.status(404).json({ error: 'ไม่พบรายการรายได้' });
+      return;
+    }
+    if (payout.claimed) {
+      res.status(400).json({ error: 'รับรายได้นี้ไปแล้ว' });
+      return;
+    }
+    payout.claimed = true;
+    saveDb();
+    res.json({ ok: true, amount: payout.amount });
+  });
+
+  // --- PLAYER-TO-PLAYER TRADES (stored in Neon PostgreSQL) ---
+  function sanitizeTradeOfferInput(raw: unknown): NeonTradeOffer {
+    const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const cleanMap = (m: unknown, maxKeys: number): Record<string, number> => {
+      const out: Record<string, number> = {};
+      if (!m || typeof m !== 'object') return out;
+      let count = 0;
+      for (const [k, v] of Object.entries(m as Record<string, unknown>)) {
+        if (count >= maxKeys) break;
+        const key = sanitizeText(k, 40).toLowerCase().replace(/[^a-z0-9_]/g, '');
+        const qty = Math.max(0, Math.min(999, Math.round(Number(v) || 0)));
+        if (key && qty > 0) {
+          out[key] = qty;
+          count += 1;
+        }
+      }
+      return out;
+    };
+    return {
+      coins: Math.max(0, Math.min(100_000_000, Math.round(Number(obj.coins) || 0))),
+      products: cleanMap(obj.products, 12),
+      materials: cleanMap(obj.materials, 6),
+      decor: cleanMap(obj.decor, 10),
+    };
+  }
+
+  app.get('/api/trades', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    ensureDbCollections();
+    const list = db.trades!
+      .filter((tr) => tr.fromUid === me.id || tr.toUid === me.id)
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      .slice(0, 40);
+    res.json({ trades: list });
+  });
+
+  app.post('/api/trades', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    ensureDbCollections();
+    const toUid = sanitizeText(req.body?.toUid, 80);
+    const target = db.users.find((u) => u.id === toUid && !u.isNpc);
+    if (!target) {
+      res.status(404).json({ error: 'ไม่พบผู้เล่นปลายทาง' });
+      return;
+    }
+    if (target.id === me.id) {
+      res.status(400).json({ error: 'ไม่สามารถแลกของกับตัวเองได้' });
+      return;
+    }
+    const now = Date.now();
+    const trade: NeonTradeRow = {
+      id: `tr_${crypto.randomUUID()}`,
+      participants: [me.id, target.id],
+      fromUid: me.id,
+      fromUsername: me.username,
+      fromName: me.displayName,
+      toUid: target.id,
+      toUsername: target.username,
+      toName: target.displayName,
+      fromOffer: { coins: 0, products: {}, materials: {}, decor: {} },
+      toOffer: { coins: 0, products: {}, materials: {}, decor: {} },
+      fromAccepted: false,
+      toAccepted: false,
+      status: 'open',
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    db.trades!.unshift(trade);
+    if (db.trades!.length > 200) db.trades = db.trades!.slice(0, 200);
+    saveDb();
+    notifyUser(target.id, { tone: 'gold', text: `${me.displayName} ส่งคำขอแลกของกับคุณ` });
+    res.json({ ok: true, tradeId: trade.id, trade });
+  });
+
+  app.patch('/api/trades/:tradeId/offer', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    ensureDbCollections();
+    const trade = db.trades!.find((t) => t.id === sanitizeText(req.params.tradeId, 80));
+    if (!trade || trade.status !== 'open') {
+      res.status(404).json({ error: 'ไม่พบการแลกเปลี่ยนที่เปิดอยู่' });
+      return;
+    }
+    if (trade.fromUid !== me.id && trade.toUid !== me.id) {
+      res.status(403).json({ error: 'ไม่มีสิทธิ์แก้ไขข้อเสนอนี้' });
+      return;
+    }
+    const offer = sanitizeTradeOfferInput(req.body?.offer);
+    if (trade.fromUid === me.id) {
+      trade.fromOffer = offer;
+    } else {
+      trade.toOffer = offer;
+    }
+    trade.fromAccepted = false;
+    trade.toAccepted = false;
+    trade.updatedAtMs = Date.now();
+    saveDb();
+    res.json({ ok: true, trade });
+  });
+
+  app.post('/api/trades/:tradeId/accept', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    ensureDbCollections();
+    const trade = db.trades!.find((t) => t.id === sanitizeText(req.params.tradeId, 80));
+    if (!trade || trade.status !== 'open') {
+      res.status(404).json({ error: 'ไม่พบการแลกเปลี่ยนที่เปิดอยู่' });
+      return;
+    }
+    if (trade.fromUid !== me.id && trade.toUid !== me.id) {
+      res.status(403).json({ error: 'ไม่มีสิทธิ์ยืนยันรายการนี้' });
+      return;
+    }
+    const accept = Boolean(req.body?.accept);
+    if (trade.fromUid === me.id) trade.fromAccepted = accept;
+    else trade.toAccepted = accept;
+    trade.updatedAtMs = Date.now();
+    saveDb();
+    res.json({ ok: true, trade });
+  });
+
+  app.post('/api/trades/:tradeId/cancel', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    ensureDbCollections();
+    const trade = db.trades!.find((t) => t.id === sanitizeText(req.params.tradeId, 80));
+    if (!trade) {
+      res.status(404).json({ error: 'ไม่พบรายการแลกเปลี่ยน' });
+      return;
+    }
+    if (trade.fromUid !== me.id && trade.toUid !== me.id) {
+      res.status(403).json({ error: 'ไม่มีสิทธิ์ยกเลิกรายการนี้' });
+      return;
+    }
+    trade.status = 'cancelled';
+    trade.updatedAtMs = Date.now();
+    saveDb();
+    res.json({ ok: true, trade });
+  });
+
+  app.post('/api/trades/:tradeId/execute', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    ensureDbCollections();
+    const trade = db.trades!.find((t) => t.id === sanitizeText(req.params.tradeId, 80));
+    if (!trade || trade.status !== 'open') {
+      res.status(404).json({ error: 'ไม่พบการแลกเปลี่ยนที่เปิดอยู่' });
+      return;
+    }
+    if (trade.fromUid !== me.id && trade.toUid !== me.id) {
+      res.status(403).json({ error: 'ไม่มีสิทธิ์ยืนยันรายการนี้' });
+      return;
+    }
+    if (!trade.fromAccepted || !trade.toAccepted) {
+      res.status(400).json({ error: 'ทั้งสองฝ่ายต้องกดยืนยันข้อเสนอก่อน' });
+      return;
+    }
+    const fromUser = db.users.find((u) => u.id === trade.fromUid);
+    const toUser = db.users.find((u) => u.id === trade.toUid);
+    if (!fromUser?.farmState || !toUser?.farmState) {
+      res.status(400).json({ error: 'ไม่พบข้อมูลคลังสินค้าของคู่แลกเปลี่ยน' });
+      return;
+    }
+
+    const verifyAndSwapMap = (
+      src: Record<string, number>,
+      dst: Record<string, number>,
+      offer: Record<string, number>
+    ) => {
+      for (const [k, qty] of Object.entries(offer)) {
+        if (qty > 0 && (Number(src[k]) || 0) < qty) return false;
+      }
+      return true;
+    };
+    const applySwapMap = (
+      src: Record<string, number>,
+      dst: Record<string, number>,
+      offer: Record<string, number>
+    ) => {
+      for (const [k, qty] of Object.entries(offer)) {
+        if (qty <= 0) continue;
+        src[k] = Math.max(0, (Number(src[k]) || 0) - qty);
+        dst[k] = (Number(dst[k]) || 0) + qty;
+      }
+    };
+
+    const fsA = fromUser.farmState;
+    const fsB = toUser.farmState;
+    if ((fsA.coins || 0) < trade.fromOffer.coins || (fsB.coins || 0) < trade.toOffer.coins) {
+      res.status(400).json({ error: 'เหรียญของคู่แลกเปลี่ยนไม่เพียงพอ' });
+      return;
+    }
+    const invA = (fsA.inventory || {}) as Record<string, number>;
+    const invB = (fsB.inventory || {}) as Record<string, number>;
+    const matA = (fsA.materials || {}) as Record<string, number>;
+    const matB = (fsB.materials || {}) as Record<string, number>;
+    const decA = (fsA.storedDecor || {}) as Record<string, number>;
+    const decB = (fsB.storedDecor || {}) as Record<string, number>;
+
+    if (
+      !verifyAndSwapMap(invA, invB, trade.fromOffer.products) ||
+      !verifyAndSwapMap(invB, invA, trade.toOffer.products) ||
+      !verifyAndSwapMap(matA, matB, trade.fromOffer.materials) ||
+      !verifyAndSwapMap(matB, matA, trade.toOffer.materials) ||
+      !verifyAndSwapMap(decA, decB, trade.fromOffer.decor) ||
+      !verifyAndSwapMap(decB, decA, trade.toOffer.decor)
+    ) {
+      res.status(400).json({ error: 'ไอเท็มของคู่แลกเปลี่ยนไม่เพียงพอ' });
+      return;
+    }
+
+    fsA.coins = Math.max(0, (fsA.coins || 0) - trade.fromOffer.coins + trade.toOffer.coins);
+    fsB.coins = Math.max(0, (fsB.coins || 0) - trade.toOffer.coins + trade.fromOffer.coins);
+    applySwapMap(invA, invB, trade.fromOffer.products);
+    applySwapMap(invB, invA, trade.toOffer.products);
+    applySwapMap(matA, matB, trade.fromOffer.materials);
+    applySwapMap(matB, matA, trade.toOffer.materials);
+    applySwapMap(decA, decB, trade.fromOffer.decor);
+    applySwapMap(decB, decA, trade.toOffer.decor);
+
+    fsA.inventory = invA;
+    fsB.inventory = invB;
+    fsA.materials = matA;
+    fsB.materials = matB;
+    fsA.storedDecor = decA;
+    fsB.storedDecor = decB;
+    fromUser.updatedAtMs = Date.now();
+    toUser.updatedAtMs = Date.now();
+    trade.status = 'completed';
+    trade.updatedAtMs = Date.now();
+    saveDb();
+
+    notifyUser(fromUser.id, { tone: 'ok', text: 'แลกเปลี่ยนของสำเร็จ!', syncState: buildLiveSyncPayload(fromUser) || undefined });
+    notifyUser(toUser.id, { tone: 'ok', text: 'แลกเปลี่ยนของสำเร็จ!', syncState: buildLiveSyncPayload(toUser) || undefined });
+    res.json({ ok: true, trade });
+  });
+
+  // --- HTTP GLOBAL CHAT FALLBACK (stored in Neon chat_messages) ---
+  app.post('/api/chat/send', requireAuth, (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    const text = sanitizeText(req.body?.text, 240);
+    if (!text) {
+      res.status(400).json({ error: 'กรุณาพิมพ์ข้อความ' });
+      return;
+    }
+    if ((me.mutedUntilMs || 0) > Date.now()) {
+      res.status(403).json({ error: 'บัญชีนี้ถูกปิดแชทชั่วคราว' });
+      return;
+    }
+    const msg: ChatMessage = {
+      id: `chat_${crypto.randomUUID()}`,
+      room: 'global',
+      fromUserId: me.id,
+      username: me.username,
+      displayName: me.displayName,
+      role: me.role,
+      text,
+      createdAtMs: Date.now(),
+    };
+    db.chat.push(msg);
+    if (db.chat.length > MAX_GLOBAL_CHAT) {
+      db.chat = db.chat.slice(-MAX_GLOBAL_CHAT);
+    }
+    saveDb();
+    broadcastAll({ type: 'chat:message', message: msg });
+    res.json({ ok: true, message: msg });
+  });
+
+  // --- ADMIN AUDIT LOG APPEND ---
+  app.post('/api/admin/audit', requireAdmin, (req: AuthedRequest, res) => {
+    const action = sanitizeText(req.body?.action, 80);
+    if (!action) {
+      res.status(400).json({ error: 'Missing action' });
+      return;
+    }
+    const target = req.body?.target ? sanitizeText(req.body.target, 80) : undefined;
+    const detail = req.body?.detail ? sanitizeText(req.body.detail, 240) : undefined;
+    logAudit(req.authUser?.username || 'admin', action, target, detail);
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  // --- SHARED NEON KV CONFIG STORE (globalEconomy, liveEvents, studioAssets, etc.) ---
+  const inMemoryKvStore = new Map<string, unknown>();
+  const ADMIN_ONLY_WRITE_KEYS = new Set(['globalEconomy', 'liveEvents', 'studioAssets', 'npcConfig']);
+
+  app.get('/api/store/:key', async (req, res) => {
+    const key = String(req.params.key || '');
+    if (!isValidStoreKey(key)) {
+      res.status(400).json({ error: 'Invalid store key' });
+      return;
+    }
+    try {
+      if (dbBackendMode === 'neon' && isNeonConfigured()) {
+        const value = await getServerConfigValue(key);
+        res.json({ key, value });
+        return;
+      }
+      res.json({ key, value: inMemoryKvStore.get(key) ?? null });
+    } catch {
+      res.status(500).json({ error: 'ไม่สามารถอ่านข้อมูลจากฐานข้อมูลได้' });
+    }
+  });
+
+  app.put('/api/store/:key', async (req: AuthedRequest, res) => {
+    const key = String(req.params.key || '');
+    if (!isValidStoreKey(key)) {
+      res.status(400).json({ error: 'Invalid store key' });
+      return;
+    }
+    const middleware = ADMIN_ONLY_WRITE_KEYS.has(key) ? requireAdmin : requireAuth;
+    middleware(req, res, async () => {
+      try {
+        const value = req.body?.value ?? null;
+        if (dbBackendMode === 'neon' && isNeonConfigured()) {
+          await setServerConfigValue(key, value);
+        } else {
+          inMemoryKvStore.set(key, value);
+        }
+        res.json({ ok: true, key });
+      } catch {
+        res.status(500).json({ error: 'ไม่สามารถบันทึกข้อมูลลงฐานข้อมูลได้' });
+      }
+    });
+  });
+
+  // --- PER-USER BANK ACCOUNT (stored in Neon bank_accounts) ---
+  const inMemoryBankStore = new Map<string, unknown>();
+
+  app.get('/api/bank', requireAuth, async (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    try {
+      if (dbBackendMode === 'neon' && isNeonConfigured()) {
+        const data = await getBankAccountFromNeon(me.id);
+        res.json({ data });
+        return;
+      }
+      res.json({ data: inMemoryBankStore.get(me.id) ?? null });
+    } catch {
+      res.status(500).json({ error: 'ไม่สามารถโหลดข้อมูลธนาคารได้' });
+    }
+  });
+
+  app.put('/api/bank', requireAuth, async (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    try {
+      const data = req.body?.data ?? null;
+      if (dbBackendMode === 'neon' && isNeonConfigured()) {
+        await setBankAccountInNeon(me.id, data);
+      } else {
+        inMemoryBankStore.set(me.id, data);
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'ไม่สามารถบันทึกข้อมูลธนาคารได้' });
+    }
+  });
+
+  // --- PUBLIC FARM SNAPSHOT (any player visiting from Leaderboard or Global Market) ---
+  app.get('/api/public/farms/:userId', (req, res) => {
+    const targetId = sanitizeText(req.params.userId, 80);
+    const target = db.users.find((u) => u.id === targetId);
+    if (!target) {
+      res.status(404).json({ error: 'ไม่พบข้อมูลฟาร์ม' });
+      return;
+    }
+    const viewer = lookupSessionUser(req)?.user;
+    const dayKey = computeWorldClock(Date.now()).dayKey;
+    const likedToday = viewer ? Boolean(target.likedByDay?.[dayKey]?.includes(viewer.id)) : false;
+    const wateredToday = viewer ? Boolean(target.wateredByDay?.[dayKey]?.includes(viewer.id)) : false;
+    res.json({
+      snapshot: {
+        userId: target.id,
+        displayName: target.displayName,
+        farmName: target.farmName,
+        friendCode: target.friendCode,
+        level: target.level || 1,
+        unlockedZones: target.farmState?.unlockedZones || ['starter'],
+        items: target.farmState?.items || [],
+        roadside: target.isNpc ? target.npcStand || [] : target.farmState?.roadside || [],
+        likesCount: target.likesCount || 0,
+        watersCount: target.watersCount || 0,
+        likedToday,
+        wateredToday,
+        guestbook: (target.guestbook || []).slice(-30).reverse(),
+        updatedAtMs: target.updatedAtMs || Date.now(),
+      },
     });
   });
 
@@ -3867,8 +4573,23 @@ async function startServer() {
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Sunnyvale Farm 3D server + WebSocket listening on http://localhost:${PORT}`);
+    console.log(
+      `Sunnyvale Farm 3D server + WebSocket listening on http://localhost:${PORT} [db=${dbBackendMode}]`
+    );
   });
+
+  const handleShutdown = async () => {
+    try {
+      await flushNeonPersist();
+    } catch {
+      // ignore flush errors during shutdown
+    }
+    await closeNeonPool();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.once('SIGTERM', () => void handleShutdown());
+  process.once('SIGINT', () => void handleShutdown());
 }
 
 startServer().catch((err) => {

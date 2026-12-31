@@ -1,4 +1,5 @@
 import type { GlobalEconomyConfig } from './economyConfig';
+import { scheduleNeonStorePush } from './neonBridge';
 
 export const LIVE_EVENTS_STORAGE_KEY = 'farmGame_liveEvents_v1';
 export const LIVE_EVENTS_UPDATED_EVENT = 'sunnyvale:live-events-updated';
@@ -123,12 +124,14 @@ export function loadLiveEvents(): LiveServerEvent[] {
 export function saveLiveEvents(events: LiveServerEvent[]): void {
   const storage = safeStorage();
   if (!storage) return;
+  const trimmed = events.slice(0, 40);
   try {
-    storage.setItem(LIVE_EVENTS_STORAGE_KEY, JSON.stringify(events.slice(0, 40)));
+    storage.setItem(LIVE_EVENTS_STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
     // ignore quota errors
   }
   emitEventsUpdated();
+  scheduleNeonStorePush('liveEvents', trimmed);
 }
 
 export function createLiveEvent(input: {

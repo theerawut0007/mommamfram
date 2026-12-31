@@ -37,7 +37,6 @@ import {
 import {
   auth,
   db,
-  googleProvider,
   isFirebaseConfigured,
   isValidPin,
   isValidUsername,
@@ -53,7 +52,6 @@ import { MaterialId, PlaceableKind, ProductId, SaveState } from './types';
 export {
   auth,
   db,
-  googleProvider,
   isFirebaseConfigured,
   isValidPin,
   isValidUsername,
@@ -71,8 +69,6 @@ export interface NeonAuthUser {
   emailVerified: boolean;
 }
 
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'let009559@gmail.com';
-export const BOOTSTRAPPED_ADMIN_EMAILS: readonly string[] = ['let009559@gmail.com'];
 const REMEMBERED_ACCOUNT_KEY = 'sunnyvale_remembered_account_v1';
 
 // ---------- Remembered Account Helpers (Username ONLY — never stores PIN!) ----------
@@ -298,7 +294,7 @@ export type MarketItemCategory = 'product' | 'material' | 'decor';
 export interface FirebaseProfile {
   uid: string;
   email: string;
-  authMethod: 'pin' | 'google';
+  authMethod: 'pin';
   username: string;
   displayName: string;
   farmName: string;
@@ -490,15 +486,6 @@ export async function loginWithUsernamePin(params: {
   emitRefresh('payouts');
   emitRefresh('trades');
   return { ok: true, user, profile, cloudState: res.data.farmState || null };
-}
-
-export async function signInWithFirebaseGoogle(): Promise<
-  { ok: true; user: NeonAuthUser } | { ok: false; error: string }
-> {
-  return {
-    ok: false,
-    error: 'ระบบเปลี่ยนมาใช้ฐานข้อมูล Neon PostgreSQL แล้ว กรุณาเข้าสู่ระบบด้วย Username และรหัส PIN 6 หลัก',
-  };
 }
 
 export async function signOutFirebase(): Promise<void> {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { ExternalModelMeta, SUPPORTED_MODEL_FORMATS, SupportedModelExt } from './studioModelSpecs';
+import { scheduleNeonStorePush } from './neonBridge';
 
 export const STUDIO_ASSETS_STORAGE_KEY = 'sunnyvale_studio_assets_v1';
 export const STUDIO_PLACEMENTS_STORAGE_KEY = 'sunnyvale_studio_placements_v1';
@@ -1625,6 +1626,7 @@ export function saveStudioAssets(assets: StudioAsset[]): void {
   try {
     window.localStorage.setItem(STUDIO_ASSETS_STORAGE_KEY, JSON.stringify(assets));
     window.dispatchEvent(new CustomEvent(STUDIO_ASSETS_UPDATED_EVENT, { detail: { count: assets.length } }));
+    scheduleNeonStorePush('studioAssets', assets);
   } catch {
     // quota or storage disabled
   }
@@ -1790,6 +1792,7 @@ export function saveStudioFarmPlacements(placements: StudioFarmPlacement[]): voi
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.setItem(STUDIO_PLACEMENTS_STORAGE_KEY, JSON.stringify(placements));
+    scheduleNeonStorePush('studioPlacements', placements);
   } catch {
     // ignore storage errors
   }

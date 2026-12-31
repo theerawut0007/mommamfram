@@ -31,13 +31,21 @@ export function buildNeonPoolConfig(rawUrl: string, overrides?: Partial<PoolConf
 
   let isLocal = false;
   let sslDisabled = false;
+  let normalizedUrl = trimmed;
   try {
     const parsed = new URL(trimmed);
     const host = parsed.hostname.toLowerCase();
     isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
     const sslMode = (parsed.searchParams.get('sslmode') || '').toLowerCase();
-    if (sslMode === 'disable') sslDisabled = true;
-    // Strip channel_binding parameter only if empty; pg handles standard Neon URLs cleanly.
+    if (sslMode === 'disable') {
+      sslDisabled = true;
+    } else if (
+      !parsed.searchParams.has('uselibpqcompat') &&
+      (sslMode === 'require' || sslMode === 'prefer' || sslMode === 'verify-ca')
+    ) {
+      parsed.searchParams.set('sslmode', 'verify-full');
+      normalizedUrl = parsed.toString();
+    }
   } catch {
     // Let pg parse or fail cleanly on connect
   }
@@ -45,7 +53,7 @@ export function buildNeonPoolConfig(rawUrl: string, overrides?: Partial<PoolConf
   const useSsl = !isLocal && !sslDisabled && process.env.PGSSLMODE !== 'disable';
 
   return {
-    connectionString: trimmed,
+    connectionString: normalizedUrl,
     ssl: useSsl ? { rejectUnauthorized: true } : false,
     max: overrides?.max ?? 10,
     idleTimeoutMillis: overrides?.idleTimeoutMillis ?? 30_000,

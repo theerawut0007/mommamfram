@@ -6,6 +6,8 @@ import {
   loadRegisteredUsers,
 } from './localSocial';
 
+import { scheduleNeonBankPush } from './neonBridge';
+
 export const GLOBAL_BANK_STORAGE_KEY = 'farmGame_globalBank_v1';
 export const GLOBAL_BANK_UPDATED_EVENT = 'sunnyvale:bank-updated';
 
@@ -165,6 +167,7 @@ function saveBankAccount(acc: BankAccount): BankAccount {
   const store = loadStore();
   store.accounts[acc.userId] = acc;
   saveStore(store, acc.userId);
+  scheduleNeonBankPush(acc);
   return acc;
 }
 

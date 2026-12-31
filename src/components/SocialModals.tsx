@@ -510,10 +510,10 @@ export const AccountModal: React.FC<{
             </div>
           </div>
 
-          {/* Firebase Cloud Database Card (when logged in with Username + PIN) */}
+          {/* Cloud Database Status (Neon PostgreSQL) */}
           <div className="p-3 rounded-xl bg-[#eef6ff] border-2 border-[#60a5fa] space-y-2">
             <div className="flex items-center justify-between">
-              <div className="text-xs font-bold text-[#1e3a8a]">ฐานข้อมูล Firebase Cloud</div>
+              <div className="text-xs font-bold text-[#1e3a8a]">ฐานข้อมูลคลาวด์ (Neon PostgreSQL)</div>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                   firebaseProfile ? 'bg-[#dcfce7] text-[#166534]' : 'bg-[#e2e8f0] text-[#475569]'
@@ -523,32 +523,13 @@ export const AccountModal: React.FC<{
               </span>
             </div>
             {firebaseProfile ? (
-              <>
-                <div className="text-[11px] text-[#1e40af] truncate">
-                  {firebaseProfile.displayName} ({firebaseProfile.email})
-                  {firebaseProfile.isAdmin ? ' · แอดมิน Firebase' : ''}
-                </div>
-                <div className="px-2.5 py-1.5 rounded-lg bg-[#ecfdf5] border border-[#86efac] text-[10px] font-bold text-[#166534] text-center">
-                  ซิงค์และบันทึกขึ้น Firebase อัตโนมัติ
-                </div>
-                <button
-                  type="button"
-                  disabled={firebaseBusy}
-                  onClick={onFirebaseDisconnect}
-                  className="w-full py-1 rounded-lg bg-white/80 border border-[#93c5fd] text-[#1e3a8a] text-[10px] font-bold cursor-pointer"
-                >
-                  ตัดการเชื่อมต่อ Firebase
-                </button>
-              </>
+              <div className="px-2.5 py-1.5 rounded-lg bg-[#ecfdf5] border border-[#86efac] text-[10px] font-bold text-[#166534] text-center">
+                ซิงค์ข้อมูลบัญชีและฟาร์มอัตโนมัติ (Username + PIN)
+              </div>
             ) : (
-              <button
-                type="button"
-                disabled={firebaseBusy}
-                onClick={onFirebaseConnect}
-                className="w-full py-2 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-              >
-                {firebaseBusy ? 'กำลังเชื่อมต่อ...' : 'เชื่อมต่อ Firebase ด้วย Google'}
-              </button>
+              <div className="text-[11px] text-[#475569]">
+                เข้าสู่ระบบด้วย Username และรหัส PIN 6 หลักเพื่อซิงค์ข้อมูลคลาวด์อัตโนมัติ
+              </div>
             )}
           </div>
 
@@ -755,46 +736,6 @@ export const AccountModal: React.FC<{
               </button>
             </form>
           )}
-
-          {/* Direct Firebase Google Cloud Option */}
-          <div className="pt-2 border-t border-[#d8be92] space-y-2">
-            {firebaseProfile ? (
-              <div className="p-3 rounded-xl bg-[#eef6ff] border-2 border-[#60a5fa] space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-xs font-bold text-[#1e3a8a] truncate">
-                    Firebase: {firebaseProfile.displayName}
-                  </div>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#dcfce7] text-[#166534] shrink-0">
-                    ออนไลน์
-                  </span>
-                </div>
-                <div className="text-[11px] text-[#1e40af] truncate">
-                  {firebaseProfile.email}
-                  {firebaseProfile.isAdmin ? ' · แอดมิน' : ''}
-                </div>
-                <div className="px-2.5 py-1.5 rounded-lg bg-[#ecfdf5] border border-[#86efac] text-[10px] font-bold text-[#166534] text-center">
-                  ซิงค์และบันทึกขึ้น Firebase อัตโนมัติ
-                </div>
-                <button
-                  type="button"
-                  disabled={firebaseBusy}
-                  onClick={onFirebaseDisconnect}
-                  className="w-full py-1 rounded-lg bg-white/80 border border-[#93c5fd] text-[#1e3a8a] text-[10px] font-bold cursor-pointer"
-                >
-                  ออกจาก Firebase
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                disabled={firebaseBusy}
-                onClick={onFirebaseConnect}
-                className="w-full py-2.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] border-2 border-[#1e3a8a] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-              >
-                {firebaseBusy ? 'กำลังเชื่อมต่อ Firebase...' : 'เข้าสู่ระบบ / เชื่อมต่อ Firebase (Google)'}
-              </button>
-            )}
-          </div>
         </div>
       )}
     </ModalFrame>

@@ -12,6 +12,7 @@ import {
   savePersistedAuthSession,
 } from '../shared/localMailbox';
 import { DAILY_REWARDS, DailyRewardDef, ServerClockSnapshot } from '../shared/worldClock';
+import { registerNeonBridgeTokens } from '../shared/neonBridge';
 import {
   MaterialId,
   OreId,
@@ -303,6 +304,11 @@ export function setAdminToken(token: string | null) {
 export function getAdminToken(): string | null {
   return adminToken;
 }
+
+registerNeonBridgeTokens(() => ({
+  sessionToken,
+  adminToken,
+}));
 
 const API_TIMEOUT_MS = 12_000;
 

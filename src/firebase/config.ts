@@ -28,7 +28,6 @@ export const isFirebaseConfigured = true;
 export const app = null;
 export const auth = null;
 export const db = null;
-export const googleProvider = null;
 
 // ---------- Username + 6-Digit PIN Normalization Helpers ----------
 
@@ -52,14 +51,4 @@ export function isValidUsername(raw: string): boolean {
 
 export function isValidPin(raw: string): boolean {
   return PIN_REGEX.test(String(raw || '').trim());
-}
-
-export function usernameToAuthEmail(username: string): string {
-  const clean = normalizeUsername(username);
-  return `${clean}@game.local`;
-}
-
-export function isSyntheticAuthEmail(email: string | null | undefined): boolean {
-  if (!email) return false;
-  return email.toLowerCase().endsWith('@game.local');
 }

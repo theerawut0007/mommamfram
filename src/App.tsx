@@ -187,6 +187,7 @@ import {
   savePersistedGuestMode,
   upsertRegisteredPlayer,
 } from './shared/localMailbox';
+import { hydrateAllSharedStoresFromNeon } from './shared/neonBridge';
 import { MultiplayerClient } from './game/multiplayer';
 import {
   ExtendedMarketListing,
@@ -2538,8 +2539,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authUser?.id]);
 
-  // Firebase Auth readiness gate + automatic remembered session restore
+  // Auth readiness gate + automatic remembered session restore + public store hydration
   useEffect(() => {
+    void hydrateAllSharedStoresFromNeon(null).catch(() => {});
     const unsub = subscribeFirebaseAuth(async (fbUser) => {
       setFirebaseReady(true);
       if (!fbUser) {
@@ -2566,6 +2568,7 @@ export default function App() {
           : profile;
         setFirebaseProfile(resolvedProfile);
         setGuestMode(false);
+        void hydrateAllSharedStoresFromNeon(resolvedProfile.uid).catch(() => {});
         // Automatically load latest cloud save on session restore (once per UID)
         if (firebaseAutoLoadedUidRef.current !== resolvedProfile.uid) {
           firebaseAutoLoadedUidRef.current = resolvedProfile.uid;

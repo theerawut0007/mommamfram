@@ -34,7 +34,6 @@ import {
   loadRememberedAccount,
   loginWithUsernamePin,
   registerWithUsernamePin,
-  signInWithFirebaseGoogle,
   updateFirebaseProfileMeta,
 } from '../game/firebase';
 import { SaveState } from '../game/types';
@@ -297,31 +296,6 @@ export const AuthGateModal: React.FC<{
     setRemembered(loadRememberedAccount());
     onAuthenticated(res.profile, null, true);
     onToast(`สร้างบัญชี @${res.profile.username} สำเร็จ!`, 'gold');
-  };
-
-  const handleGoogleSignIn = async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await signInWithFirebaseGoogle();
-      if (!res.ok) {
-        setError(res.error);
-        return;
-      }
-      const nextProfile = await ensureFirebaseUserProfile(res.user, farmState);
-      const cloudState = await loadFarmFromFirebase(res.user.uid).catch(() => null);
-      onAuthenticated(nextProfile, cloudState, false);
-      onToast(
-        nextProfile.isAdmin
-          ? `เข้าสู่ระบบด้วย Google สำเร็จ (สิทธิ์แอดมิน Firebase)`
-          : `เข้าสู่ระบบด้วย Google สำเร็จ!`,
-        'gold'
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'เข้าสู่ระบบด้วย Google ไม่สำเร็จ');
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleSaveMeta = async () => {
@@ -779,19 +753,8 @@ export const AuthGateModal: React.FC<{
                 </form>
               )}
 
-              {/* Google Sign-In & Guest / Offline Option */}
+              {/* Guest / Offline Option */}
               <div className="pt-2 border-t border-[#d8be92] flex flex-col gap-2">
-                {isFirebaseConfigured ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    data-testid="btn-auth-google"
-                    onClick={handleGoogleSignIn}
-                    className="w-full py-2 rounded-xl bg-[#fffdf7] hover:bg-[#f3f6ff] border-2 border-[#4285f4] text-[#1d4ed8] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    <LogIn className="w-3.5 h-3.5" /> เข้าสู่ระบบด้วย Google (สำหรับแอดมิน / คลาวด์)
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   data-testid="btn-auth-guest"

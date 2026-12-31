@@ -12,6 +12,7 @@ import {
   derivePhoneNumber,
   isRemovedDemoId,
 } from './phoneSystem';
+import { scheduleNeonStorePush } from './neonBridge';
 
 export const DIRECT_MESSAGES_STORAGE_KEY = 'farmGame_directMessages';
 export const GLOBAL_SOCIAL_FEED_STORAGE_KEY = 'farmGame_globalSocialFeed';
@@ -538,6 +539,7 @@ export function saveGlobalSocialFeed(posts: GlobalSocialPost[]): void {
     }
   }
   emitEvent(GLOBAL_FEED_UPDATED_EVENT, { count: trimmed.length });
+  scheduleNeonStorePush('globalSocialFeed', trimmed);
 }
 
 export function prependGlobalSocialPost(post: GlobalSocialPost): GlobalSocialPost[] {

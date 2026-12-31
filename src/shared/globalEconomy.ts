@@ -1,6 +1,7 @@
 import { CROPS, MATERIALS, PRODUCTS } from '../game/data';
 import { MATERIAL_EN } from '../game/i18n';
 import type { MaterialId, ProductId } from '../game/types';
+import { scheduleNeonStorePush } from './neonBridge';
 
 export const GLOBAL_ECONOMY_STORAGE_KEY = 'farmGame_globalEconomy';
 export const GLOBAL_ECONOMY_UPDATED_EVENT = 'sunnyvale:economy-updated';
@@ -421,6 +422,7 @@ export function saveGlobalEconomy(state: GlobalEconomyState): void {
     // ignore quota errors
   }
   emitEconomyUpdated(state);
+  scheduleNeonStorePush('globalEconomy', state);
 }
 
 export function loadGlobalEconomy(nowMs: number = Date.now()): GlobalEconomyState {

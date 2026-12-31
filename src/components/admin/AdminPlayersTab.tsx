@@ -531,10 +531,12 @@ export const AdminPlayersTab: React.FC<{
                                 <span className="text-xs font-medium text-amber-700">{t.muted}</span>
                               </>
                             ) : null}
-                            {u.role === 'admin' ? (
+                            {u.isAdmin || u.role === 'admin' ? (
                               <>
                                 <span className="text-xs text-slate-400">·</span>
-                                <span className="text-xs font-medium text-slate-900">Admin</span>
+                                <span className="text-xs font-semibold text-purple-800 bg-purple-100 border border-purple-300 rounded px-1.5 py-0.5">
+                                  {en ? 'Admin (Permanent)' : 'Admin ถาวร'}
+                                </span>
                               </>
                             ) : null}
                           </div>
@@ -696,17 +698,18 @@ export const AdminPlayersTab: React.FC<{
                             <button
                               type="button"
                               disabled={busy}
+                              title={en ? 'Updates permanent is_admin field in database' : 'อัปเดตสิทธิ์ is_admin แบบถาวรในฐานข้อมูล'}
                               onClick={() =>
                                 onServerUserAction(
                                   u.id,
-                                  { action: 'role', role: u.role === 'admin' ? 'player' : 'admin' },
-                                  en ? 'Updated role' : 'เปลี่ยนสิทธิ์'
+                                  { action: 'role', role: u.isAdmin || u.role === 'admin' ? 'player' : 'admin' },
+                                  en ? 'Updated permanent admin role' : 'อัปเดตสิทธิ์แอดมินถาวร'
                                 )
                               }
                               className="px-2 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium flex items-center gap-1 cursor-pointer whitespace-nowrap"
                             >
                               <UserCheck className="w-3 h-3" />
-                              {u.role === 'admin' ? t.makePlayer : t.makeAdmin}
+                              {u.isAdmin || u.role === 'admin' ? t.makePlayer : t.makeAdmin}
                             </button>
                             <button
                               type="button"

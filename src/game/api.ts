@@ -53,6 +53,7 @@ export interface AuthUserProfile {
   farmName: string;
   friendCode: string;
   role: 'player' | 'admin';
+  isAdmin?: boolean;
   level: number;
   dailyStreak: number;
   lastDailyClaimKey: string | null;
@@ -217,6 +218,7 @@ export interface AdminUserRow {
   farmName: string;
   friendCode: string;
   role: 'player' | 'admin';
+  isAdmin?: boolean;
   banned: boolean;
   isBanned?: boolean;
   banReason: string;
@@ -422,12 +424,21 @@ export async function registerAccount(payload: {
 }
 
 export async function loginAccount(payload: { username: string; pin: string }) {
-  const res = await apiFetch<{ token: string; user: AuthUserProfile; farmState: SaveState | null }>(
+  const res = await apiFetch<{
+    token: string;
+    user: AuthUserProfile;
+    farmState: SaveState | null;
+    adminToken?: string;
+    sessionExpiry?: number | null;
+  }>(
     '/api/auth/login',
     { method: 'POST', body: JSON.stringify(payload) }
   );
   if (res.ok) {
     setSessionToken(res.data.token);
+    if (res.data.adminToken) {
+      setAdminToken(res.data.adminToken);
+    }
     savePersistedAuthSession(res.data.user, res.data.token);
   }
   return res;
@@ -452,7 +463,16 @@ export async function recoverAccountPin(payload: {
 }
 
 export async function fetchMe() {
-  return apiFetch<{ user: AuthUserProfile; clock: ServerClockSnapshot }>('/api/me');
+  const res = await apiFetch<{
+    user: AuthUserProfile;
+    clock: ServerClockSnapshot;
+    adminToken?: string;
+    sessionExpiry?: number | null;
+  }>('/api/me');
+  if (res.ok && res.data.adminToken) {
+    setAdminToken(res.data.adminToken);
+  }
+  return res;
 }
 
 export async function updateProfile(payload: { displayName?: string; farmName?: string }) {

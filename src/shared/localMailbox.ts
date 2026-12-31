@@ -105,12 +105,16 @@ export function loadPersistedAuthSession(): PersistedAuthSession | null {
   if (!parsed || parsed.isLoggedIn !== true || !parsed.currentUser || !parsed.currentUser.id) {
     return null;
   }
-  const role: 'player' | 'admin' =
-    parsed.role === 'admin' || parsed.currentUser.role === 'admin' ? 'admin' : 'player';
+  const isAdmin =
+    Boolean(parsed.currentUser.isAdmin) ||
+    parsed.role === 'admin' ||
+    parsed.currentUser.role === 'admin';
+  const role: 'player' | 'admin' = isAdmin ? 'admin' : 'player';
   return {
     currentUser: {
       ...parsed.currentUser,
       role,
+      isAdmin,
     },
     isLoggedIn: true,
     role,
@@ -128,9 +132,10 @@ export function savePersistedAuthSession(
 ): void {
   const storage = safeGetStorage();
   if (!storage) return;
-  const role: 'player' | 'admin' = user.role === 'admin' ? 'admin' : 'player';
+  const isAdmin = Boolean(user.isAdmin) || user.role === 'admin';
+  const role: 'player' | 'admin' = isAdmin ? 'admin' : 'player';
   const payload: PersistedAuthSession = {
-    currentUser: { ...user, role },
+    currentUser: { ...user, role, isAdmin },
     isLoggedIn: true,
     role,
     sessionToken:

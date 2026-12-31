@@ -56,6 +56,8 @@ test('NEON_SCHEMA_SQL contains all required tables', () => {
   for (const table of expected) {
     assert.match(NEON_SCHEMA_SQL, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`));
   }
+  assert.match(NEON_SCHEMA_SQL, /is_admin\s+BOOLEAN\s+NOT\s+NULL\s+DEFAULT\s+FALSE/);
+  assert.match(NEON_SCHEMA_SQL, /ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE/);
 });
 
 test('mapDbRowToUser maps snake_case columns accurately', () => {
@@ -86,8 +88,34 @@ test('mapDbRowToUser maps snake_case columns accurately', () => {
   assert.equal(user.pendingCoins, 150);
   assert.equal(user.level, 5);
   assert.equal(user.likesCount, 4);
+  assert.equal(user.role, 'player');
+  assert.equal(user.isAdmin, false);
   assert.deepEqual(user.friends, ['npc_lung_mommaem']);
   assert.equal((user.farmState as { coins: number }).coins, 900);
+
+  const permAdmin = mapDbRowToUser({
+    id: 'u_admin',
+    username: 'owner',
+    display_name: 'Owner',
+    farm_name: 'HQ',
+    friend_code: 'SV-0001',
+    role: 'player',
+    is_admin: true,
+  });
+  assert.equal(permAdmin.isAdmin, true);
+  assert.equal(permAdmin.role, 'admin');
+
+  const legacyAdmin = mapDbRowToUser({
+    id: 'u_legacy_admin',
+    username: 'mod',
+    display_name: 'Mod',
+    farm_name: 'ModFarm',
+    friend_code: 'SV-0002',
+    role: 'admin',
+    is_admin: false,
+  });
+  assert.equal(legacyAdmin.isAdmin, true);
+  assert.equal(legacyAdmin.role, 'admin');
 });
 
 test('mapDbRowToMarket, mapDbRowToPayout, mapDbRowToTrade map fields cleanly', () => {

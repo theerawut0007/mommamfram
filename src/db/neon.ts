@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL DEFAULT '',
   recovery_hash TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'player',
+  is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   banned BOOLEAN NOT NULL DEFAULT FALSE,
   ban_reason TEXT,
   ban_expires_at BIGINT,
@@ -116,10 +117,14 @@ CREATE TABLE IF NOT EXISTS users (
   created_at_ms BIGINT NOT NULL,
   last_seen_ms BIGINT
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE users SET is_admin = TRUE WHERE role = 'admin' AND is_admin = FALSE;
+UPDATE users SET role = 'admin' WHERE is_admin = TRUE AND role <> 'admin';
 CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));
 CREATE INDEX IF NOT EXISTS idx_users_friend_code ON users (UPPER(friend_code));
 CREATE INDEX IF NOT EXISTS idx_users_level ON users (level DESC);
 CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number);
+CREATE INDEX IF NOT EXISTS idx_users_is_admin ON users (is_admin) WHERE is_admin = TRUE;
 
 CREATE TABLE IF NOT EXISTS friend_requests (
   id TEXT PRIMARY KEY,
@@ -262,6 +267,7 @@ export interface NeonStoredUserRow {
   passwordHash: string;
   recoveryHash: string;
   role: 'player' | 'admin';
+  isAdmin?: boolean;
   banned?: boolean;
   banReason?: string;
   banExpiresAt?: number | null;
@@ -447,6 +453,7 @@ function toJsonArr<T>(v: unknown): T[] {
 }
 
 export function mapDbRowToUser(r: Record<string, unknown>): NeonStoredUserRow {
+  const isAdmin = Boolean(r.is_admin) || r.role === 'admin';
   return {
     id: String(r.id),
     username: String(r.username),
@@ -456,7 +463,8 @@ export function mapDbRowToUser(r: Record<string, unknown>): NeonStoredUserRow {
     friendCode: String(r.friend_code || ''),
     passwordHash: String(r.password_hash || ''),
     recoveryHash: String(r.recovery_hash || ''),
-    role: r.role === 'admin' ? 'admin' : 'player',
+    role: isAdmin ? 'admin' : 'player',
+    isAdmin,
     banned: Boolean(r.banned),
     banReason: typeof r.ban_reason === 'string' ? r.ban_reason : undefined,
     banExpiresAt: toNullableNum(r.ban_expires_at),
@@ -740,21 +748,22 @@ export async function writeFullSnapshotToNeon(snapshot: NeonHydratedDb): Promise
     const userIds: string[] = [];
     for (const u of snapshot.users) {
       userIds.push(u.id);
+      const userIsAdmin = Boolean(u.isAdmin || u.role === 'admin');
       await client.query(
         `INSERT INTO users (
           id, username, email, display_name, farm_name, friend_code,
-          password_hash, recovery_hash, role, banned, ban_reason, ban_expires_at,
+          password_hash, recovery_hash, role, is_admin, banned, ban_reason, ban_expires_at,
           muted_until_ms, pending_coins, level, daily_streak, last_daily_claim_key,
           friends, blocked, farm_state, mailbox, likes_count, waters_count,
           liked_by_day, watered_by_day, guestbook, npc_stand, npc_stand_day_key,
           npc_stand_bucket, is_npc, phone_number, updated_at_ms, created_at_ms, last_seen_ms
         ) VALUES (
           $1,$2,$3,$4,$5,$6,
-          $7,$8,$9,$10,$11,$12,
-          $13,$14,$15,$16,$17,
-          $18::jsonb,$19::jsonb,$20::jsonb,$21::jsonb,$22,$23,
-          $24::jsonb,$25::jsonb,$26::jsonb,$27::jsonb,$28,
-          $29,$30,$31,$32,$33,$34
+          $7,$8,$9,$10,$11,$12,$13,
+          $14,$15,$16,$17,$18,
+          $19::jsonb,$20::jsonb,$21::jsonb,$22::jsonb,$23,$24,
+          $25::jsonb,$26::jsonb,$27::jsonb,$28::jsonb,$29,
+          $30,$31,$32,$33,$34,$35
         )
         ON CONFLICT (id) DO UPDATE SET
           username = EXCLUDED.username,
@@ -765,6 +774,7 @@ export async function writeFullSnapshotToNeon(snapshot: NeonHydratedDb): Promise
           password_hash = EXCLUDED.password_hash,
           recovery_hash = EXCLUDED.recovery_hash,
           role = EXCLUDED.role,
+          is_admin = EXCLUDED.is_admin,
           banned = EXCLUDED.banned,
           ban_reason = EXCLUDED.ban_reason,
           ban_expires_at = EXCLUDED.ban_expires_at,
@@ -798,7 +808,8 @@ export async function writeFullSnapshotToNeon(snapshot: NeonHydratedDb): Promise
           u.friendCode,
           u.passwordHash || '',
           u.recoveryHash || '',
-          u.role === 'admin' ? 'admin' : 'player',
+          userIsAdmin ? 'admin' : 'player',
+          userIsAdmin,
           Boolean(u.banned),
           u.banReason ?? null,
           u.banExpiresAt ?? null,
@@ -1123,6 +1134,39 @@ export async function setBankAccountInNeon(userId: string, data: unknown): Promi
   } catch (err) {
     console.error('[Neon DB] Bank write error:', err instanceof Error ? err.message : String(err));
     throw new Error('Database write error', { cause: err });
+  }
+}
+
+export async function fetchUserAdminFlagFromNeon(
+  userId: string
+): Promise<{ isAdmin: boolean; role: 'player' | 'admin' } | null> {
+  const p = getNeonPool();
+  if (!p) return null;
+  try {
+    const res = await p.query('SELECT is_admin, role FROM users WHERE id = $1 LIMIT 1', [userId]);
+    if (!res.rows.length) return null;
+    const r = res.rows[0] as { is_admin?: boolean; role?: string };
+    const isAdmin = Boolean(r.is_admin) || r.role === 'admin';
+    return { isAdmin, role: isAdmin ? 'admin' : 'player' };
+  } catch (err) {
+    console.error('[Neon DB] Admin flag read error:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+export async function setUserAdminFlagInNeon(userId: string, isAdmin: boolean): Promise<boolean> {
+  const p = getNeonPool();
+  if (!p) return false;
+  try {
+    const role = isAdmin ? 'admin' : 'player';
+    const res = await p.query(
+      'UPDATE users SET is_admin = $2, role = $3, updated_at_ms = $4 WHERE id = $1',
+      [userId, Boolean(isAdmin), role, Date.now()]
+    );
+    return (res.rowCount ?? 0) > 0;
+  } catch (err) {
+    console.error('[Neon DB] Admin flag write error:', err instanceof Error ? err.message : String(err));
+    return false;
   }
 }
 

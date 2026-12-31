@@ -9,6 +9,7 @@ import {
   LogIn,
   LogOut,
   Search,
+  Shield,
   Trash2,
   UserPlus,
   Users,
@@ -234,6 +235,7 @@ export const AccountModal: React.FC<{
   onAuthChange: (user: AuthUserProfile | null, cloudState?: SaveState | null) => void;
   onClaimMarketCoins?: (coins: number) => void;
   onAccountSuspended?: (ban: BanInfo) => void;
+  onOpenAdmin?: () => void;
   onToast: (msg: string, tone?: 'ok' | 'warn' | 'gold') => void;
 }> = ({
   user,
@@ -246,6 +248,7 @@ export const AccountModal: React.FC<{
   onAuthChange,
   onClaimMarketCoins,
   onAccountSuspended,
+  onOpenAdmin,
   onToast,
 }) => {
   const [view, setView] = useState<'login' | 'register' | 'recover'>('login');
@@ -454,12 +457,12 @@ export const AccountModal: React.FC<{
               </div>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                  user.role === 'admin'
+                  user.isAdmin || user.role === 'admin'
                     ? 'bg-[#3b2f63] text-[#ffde7a]'
                     : 'bg-[#e3f7d8] text-[#286614]'
                 }`}
               >
-                {user.role === 'admin' ? 'แอดมิน' : 'ผู้เล่น'}
+                {user.isAdmin || user.role === 'admin' ? 'แอดมินถาวร' : 'ผู้เล่น'}
               </span>
             </div>
             <div className="text-[11px] text-[#7a5638]">
@@ -531,6 +534,19 @@ export const AccountModal: React.FC<{
                 เข้าสู่ระบบด้วย Username และรหัส PIN 6 หลักเพื่อซิงค์ข้อมูลคลาวด์อัตโนมัติ
               </div>
             )}
+            {(user.isAdmin || user.role === 'admin') && onOpenAdmin ? (
+              <button
+                type="button"
+                data-testid="account-open-admin-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenAdmin();
+                }}
+                className="w-full py-2 rounded-xl bg-[#581c87] hover:bg-[#4c1d95] border-2 border-[#f59e0b] text-[#fef3c7] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Shield className="w-4 h-4 text-[#fcd34d]" /> เปิด Admin Panel / เมนูแอดมิน
+              </button>
+            ) : null}
           </div>
 
           <button

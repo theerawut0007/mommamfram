@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL DEFAULT '',
   recovery_hash TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'player',
+  is_admin BOOLEAN NOT NULL DEFAULT FALSE,
   banned BOOLEAN NOT NULL DEFAULT FALSE,
   ban_reason TEXT,
   ban_expires_at BIGINT,
@@ -39,10 +40,15 @@ CREATE TABLE IF NOT EXISTS users (
   last_seen_ms BIGINT
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE users SET is_admin = TRUE WHERE role = 'admin' AND is_admin = FALSE;
+UPDATE users SET role = 'admin' WHERE is_admin = TRUE AND role <> 'admin';
+
 CREATE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));
 CREATE INDEX IF NOT EXISTS idx_users_friend_code ON users (UPPER(friend_code));
 CREATE INDEX IF NOT EXISTS idx_users_level ON users (level DESC);
 CREATE INDEX IF NOT EXISTS idx_users_phone ON users (phone_number);
+CREATE INDEX IF NOT EXISTS idx_users_is_admin ON users (is_admin) WHERE is_admin = TRUE;
 
 CREATE TABLE IF NOT EXISTS friend_requests (
   id TEXT PRIMARY KEY,

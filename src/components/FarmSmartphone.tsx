@@ -661,12 +661,20 @@ export function FarmSmartphone({
                     onClick={() => onChangeApp('orders_market')}
                   />
                   <AppIconBtn
-                    label={adminUnlocked ? (isEn ? 'Admin' : 'แอดมิน') : isEn ? 'Profile' : 'โปรไฟล์'}
-                    gradient={adminUnlocked ? 'from-[#9333ea] to-[#581c87]' : 'from-[#2563eb] to-[#1e3a8a]'}
-                    icon={adminUnlocked ? <Shield className="w-5 h-5" /> : <User className="w-5 h-5" />}
+                    label={isEn ? 'Profile' : 'โปรไฟล์'}
+                    gradient="from-[#2563eb] to-[#1e3a8a]"
+                    icon={<User className="w-5 h-5" />}
                     dot={Boolean(loggedInName)}
                     onClick={() => onChangeApp('profile')}
                   />
+                  {adminUnlocked ? (
+                    <AppIconBtn
+                      label={isEn ? 'Admin Panel' : 'แผงแอดมิน'}
+                      gradient="from-[#9333ea] to-[#581c87]"
+                      icon={<Shield className="w-5 h-5 text-amber-200" />}
+                      onClick={onOpenAdmin}
+                    />
+                  ) : null}
                   <AppIconBtn
                     label={isEn ? 'Settings' : 'ตั้งค่า'}
                     gradient="from-[#64748b] to-[#334155]"

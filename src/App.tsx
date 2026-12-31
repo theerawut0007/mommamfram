@@ -508,11 +508,11 @@ export default function App() {
   const [firebaseProfile, setFirebaseProfile] = useState<FirebaseProfile | null>(null);
   const isPinAdminAuthenticated = isAdminSessionValid(adminSession);
   const isFirebaseAdmin = Boolean(firebaseProfile?.isAdmin || firebaseProfile?.role === 'admin');
-  const isServerAdmin = authUser?.role === 'admin';
+  const isServerAdmin = Boolean(authUser?.isAdmin || authUser?.role === 'admin');
   const isAdminAuthenticated = isPinAdminAuthenticated || isFirebaseAdmin || isServerAdmin;
   const effectiveAuthUser =
-    authUser && isAdminAuthenticated && authUser.role !== 'admin'
-      ? { ...authUser, role: 'admin' as const }
+    authUser && isAdminAuthenticated && (authUser.role !== 'admin' || !authUser.isAdmin)
+      ? { ...authUser, role: 'admin' as const, isAdmin: true }
       : authUser;
   const effectiveFirebaseProfile =
     firebaseProfile && isAdminAuthenticated && (firebaseProfile.role !== 'admin' || !firebaseProfile.isAdmin)
@@ -2650,11 +2650,17 @@ export default function App() {
           return;
         }
         const freshKeepAdmin = isAdminSessionValid(loadAdminSessionMeta());
+        const isFreshDbAdmin = Boolean(res.data.user.isAdmin || res.data.user.role === 'admin');
         const nextUser =
-          freshKeepAdmin && res.data.user.role !== 'admin'
-            ? { ...res.data.user, role: 'admin' as const }
-            : res.data.user;
+          freshKeepAdmin && !isFreshDbAdmin
+            ? { ...res.data.user, role: 'admin' as const, isAdmin: true }
+            : { ...res.data.user, isAdmin: isFreshDbAdmin };
         setAuthUser(nextUser);
+        if (isFreshDbAdmin || res.data.adminToken) {
+          setAdminUnlocked(true);
+        } else if (!freshKeepAdmin) {
+          setAdminUnlocked(false);
+        }
         savePersistedAuthSession(nextUser, getSessionToken() || persisted.sessionToken);
         // Automatically sync farm state from server on session restore (once per user)
         if (cloudAutoLoadedUserRef.current !== nextUser.id) {
@@ -5728,11 +5734,22 @@ export default function App() {
           firebaseBusy={firebaseBusy}
           onFirebaseConnect={() => setActiveModal({ type: 'account' })}
           onFirebaseDisconnect={handleFirebaseDisconnect}
+          onOpenAdmin={isAdminAuthenticated ? () => openAdminPanel() : undefined}
           onClose={() => setActiveModal({ type: 'none' })}
           onAuthChange={(nextUser, cloudState) => {
             const keepAdmin = isAdminSessionValid(loadAdminSessionMeta());
-            const resolvedUser = nextUser && keepAdmin ? { ...nextUser, role: 'admin' as const } : nextUser;
+            const isNextDbAdmin = Boolean(nextUser && (nextUser.isAdmin || nextUser.role === 'admin'));
+            const resolvedUser =
+              nextUser && (keepAdmin || isNextDbAdmin)
+                ? { ...nextUser, role: 'admin' as const, isAdmin: true }
+                : nextUser;
             setAuthUser(resolvedUser);
+            if (isNextDbAdmin || keepAdmin) {
+              setAdminUnlocked(true);
+            } else if (!nextUser) {
+              setAdminUnlocked(false);
+              setIsAdminPanelOpen(false);
+            }
             if (resolvedUser) {
               savePersistedAuthSession(resolvedUser, getSessionToken());
               savePersistedGuestMode(true);

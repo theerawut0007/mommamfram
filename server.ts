@@ -8,6 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   closeNeonPool,
+  fetchUserAdminFlagFromNeon,
   flushNeonPersist,
   getBankAccountFromNeon,
   getServerConfigValue,
@@ -19,6 +20,7 @@ import {
   scheduleNeonPersist,
   setBankAccountInNeon,
   setServerConfigValue,
+  setUserAdminFlagInNeon,
   type NeonHydratedDb,
   type NeonMarketPayoutRow,
   type NeonTradeOffer,
@@ -177,6 +179,7 @@ interface StoredUser {
   passwordHash: string; // scrypt hash of 6-digit PIN (or legacy password)
   recoveryHash: string; // scrypt hash of 8-char recovery code
   role: 'player' | 'admin';
+  isAdmin?: boolean;
   banned?: boolean;
   banReason?: string;
   banExpiresAt?: number | null;
@@ -1112,12 +1115,47 @@ function pickAvatarColor(userId: string): string {
   return AVATAR_COLORS[sum % AVATAR_COLORS.length];
 }
 
+function isUserAdmin(user: { role?: string; isAdmin?: boolean } | null | undefined): boolean {
+  return Boolean(user && (user.isAdmin || user.role === 'admin'));
+}
+
+async function syncUserAdminFromDb(user: StoredUser): Promise<boolean> {
+  if (!isNeonConfigured()) {
+    const admin = isUserAdmin(user);
+    user.isAdmin = admin;
+    user.role = admin ? 'admin' : 'player';
+    return admin;
+  }
+  const dbFlag = await fetchUserAdminFlagFromNeon(user.id);
+  if (!dbFlag) {
+    const admin = isUserAdmin(user);
+    user.isAdmin = admin;
+    user.role = admin ? 'admin' : 'player';
+    return admin;
+  }
+  const prevAdmin = isUserAdmin(user);
+  user.isAdmin = dbFlag.isAdmin;
+  user.role = dbFlag.role;
+  if (prevAdmin !== dbFlag.isAdmin) {
+    for (const c of liveClients.values()) {
+      if (c.userId === user.id) c.role = dbFlag.role;
+    }
+    if (!dbFlag.isAdmin) {
+      for (const [th, s] of adminSessions.entries()) {
+        if (s.userId === user.id && !s.viaPinPortal) adminSessions.delete(th);
+      }
+    }
+  }
+  return dbFlag.isAdmin;
+}
+
 function getUnreadMailboxCount(user: StoredUser): number {
   if (!Array.isArray(user.mailbox)) return 0;
   return user.mailbox.filter((m) => m.claimedAtMs === null).length;
 }
 
 function toPublicProfile(user: StoredUser, clock = computeWorldClock(Date.now())) {
+  const admin = isUserAdmin(user);
   const canClaimDaily = user.lastDailyClaimKey !== clock.dayKey;
   const nextDailyRewardDay = canClaimDaily
     ? (user.dailyStreak % DAILY_REWARDS.length) + 1
@@ -1128,7 +1166,8 @@ function toPublicProfile(user: StoredUser, clock = computeWorldClock(Date.now())
     displayName: user.displayName,
     farmName: user.farmName,
     friendCode: user.friendCode,
-    role: user.role || 'player',
+    role: admin ? 'admin' : 'player',
+    isAdmin: admin,
     level: user.level,
     dailyStreak: user.dailyStreak,
     lastDailyClaimKey: user.lastDailyClaimKey,
@@ -1142,6 +1181,7 @@ function toPublicProfile(user: StoredUser, clock = computeWorldClock(Date.now())
 
 function toFriendEntry(user: StoredUser) {
   const online = Array.from(liveClients.values()).some((c) => c.userId === user.id);
+  const admin = isUserAdmin(user);
   return {
     id: user.id,
     username: user.username,
@@ -1149,7 +1189,8 @@ function toFriendEntry(user: StoredUser) {
     farmName: user.farmName,
     friendCode: user.friendCode,
     level: user.level,
-    role: user.role || 'player',
+    role: admin ? 'admin' : 'player',
+    isAdmin: admin,
     isNpc: !!user.isNpc,
     online,
     updatedAtMs: user.updatedAtMs,
@@ -1560,7 +1601,7 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
     res.status(403).json({ error: 'เซสชัน Admin หมดอายุ กรุณายืนยันรหัสใหม่อีกครั้ง' });
     return;
   }
-  if (found.user.role !== 'admin') {
+  if (!isUserAdmin(found.user)) {
     res.status(403).json({ error: 'บัญชีนี้ไม่มีสิทธิ์ผู้ดูแลระบบ' });
     return;
   }
@@ -2204,6 +2245,7 @@ async function startServer() {
       passwordHash: hashSecret(pin),
       recoveryHash: hashSecret(recoveryCode),
       role: 'player',
+      isAdmin: false,
       level: initialFarm?.level ?? 1,
       dailyStreak: 0,
       lastDailyClaimKey: null,
@@ -2238,7 +2280,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/auth/login', (req, res) => {
+  app.post('/api/auth/login', async (req, res) => {
     const ip = getClientIp(req);
     const username = sanitizeText(req.body?.username, 20).toLowerCase();
     const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
@@ -2269,13 +2311,16 @@ async function startServer() {
       return;
     }
 
+    const adminGranted = await syncUserAdminFromDb(user);
     user.lastSeenMs = Date.now();
     saveDb();
     const token = issueSession(user.id);
+    const issuedAdmin = adminGranted ? issueAdminSession(user.id) : null;
     res.json({
       token,
       user: toPublicProfile(user),
       farmState: user.farmState,
+      ...(issuedAdmin ? { adminToken: issuedAdmin.token, sessionExpiry: issuedAdmin.expiresAtMs } : {}),
     });
   });
 
@@ -2323,9 +2368,23 @@ async function startServer() {
     res.json({ ok: true, newRecoveryCode: freshCode });
   });
 
-  app.get('/api/me', requireAuth, (req: AuthedRequest, res) => {
+  app.get('/api/me', requireAuth, async (req: AuthedRequest, res) => {
+    const me = req.authUser!;
+    const adminGranted = await syncUserAdminFromDb(me);
     const clock = computeWorldClock(Date.now());
-    res.json({ user: toPublicProfile(req.authUser!, clock), clock });
+    let issuedAdmin: { token: string; expiresAtMs: number } | null = null;
+    if (adminGranted) {
+      const athHeader = typeof req.headers['x-admin-token'] === 'string' ? req.headers['x-admin-token'].trim() : '';
+      const existing = athHeader.length >= 16 ? adminSessions.get(hashToken(athHeader)) : undefined;
+      if (!existing || existing.expiresAtMs < Date.now() || (!existing.viaPinPortal && existing.userId !== me.id)) {
+        issuedAdmin = issueAdminSession(me.id);
+      }
+    }
+    res.json({
+      user: toPublicProfile(me, clock),
+      clock,
+      ...(issuedAdmin ? { adminToken: issuedAdmin.token, sessionExpiry: issuedAdmin.expiresAtMs } : {}),
+    });
   });
 
   app.patch('/api/me', requireAuth, (req: AuthedRequest, res) => {
@@ -2672,8 +2731,9 @@ async function startServer() {
   });
 
   // --- ADMIN PANEL PROTECTION (ENV OR ONE-TIME CLAIM + RBAC + RATE LIMIT) ---
-  app.get('/api/admin/status', (req, res) => {
+  app.get('/api/admin/status', async (req, res) => {
     const found = lookupSessionUser(req);
+    const isDbAdmin = found ? await syncUserAdminFromDb(found.user) : false;
     const envConfigured = getEnvAdminPasscode().length > 0;
     const hasClaimedPasscode = !!db.adminConfig.passcodeHash;
     let adminUnlocked = false;
@@ -2692,7 +2752,7 @@ async function startServer() {
           adminUnlocked = true;
           adminEmail = aSess.adminEmail;
           sessionExpiry = aSess.expiresAtMs;
-        } else if (found && aSess.userId === found.user.id && found.user.role === 'admin') {
+        } else if (found && aSess.userId === found.user.id && isDbAdmin) {
           adminUnlocked = true;
           sessionExpiry = aSess.expiresAtMs;
         }
@@ -2703,7 +2763,7 @@ async function startServer() {
       hasClaimedPasscode,
       needsInitialSetup: !envConfigured && !hasClaimedPasscode,
       isSignedIn: !!found || adminUnlocked,
-      isAdminRole: found?.user.role === 'admin' || adminUnlocked,
+      isAdminRole: isDbAdmin || adminUnlocked,
       adminUnlocked,
       adminEmail,
       sessionExpiry,
@@ -2728,8 +2788,10 @@ async function startServer() {
       claimedAtMs: Date.now(),
     };
     me.role = 'admin';
-    logAudit(me.username, 'admin.setup', me.username, 'ตั้งค่ารหัส Admin Panel ครั้งแรกและรับสิทธิ์แอดมิน');
+    me.isAdmin = true;
+    logAudit(me.username, 'admin.setup', me.username, 'ตั้งค่ารหัส Admin Panel ครั้งแรกและรับสิทธิ์แอดมินถาวร');
     saveDb();
+    void setUserAdminFlagInNeon(me.id, true);
 
     const issued = issueAdminSession(me.id);
     for (const c of liveClients.values()) {
@@ -2764,9 +2826,11 @@ async function startServer() {
       res.status(403).json({ error: 'รหัสผ่าน Admin Panel ไม่ถูกต้อง' });
       return;
     }
-    // Knowing the configured server passcode promotes this authenticated account to admin
-    if (me.role !== 'admin') {
+    // Knowing the configured server passcode promotes this authenticated account to permanent admin
+    if (!isUserAdmin(me)) {
       me.role = 'admin';
+      me.isAdmin = true;
+      void setUserAdminFlagInNeon(me.id, true);
       for (const c of liveClients.values()) {
         if (c.userId === me.id) c.role = 'admin';
       }
@@ -2797,7 +2861,8 @@ async function startServer() {
           displayName: u.displayName,
           farmName: u.farmName,
           friendCode: u.friendCode,
-          role: u.role || 'player',
+          role: isUserAdmin(u) ? 'admin' : 'player',
+          isAdmin: isUserAdmin(u),
           banned: banInfo.isBanned,
           isBanned: banInfo.isBanned,
           banReason: banInfo.banReason,
@@ -3019,16 +3084,24 @@ async function startServer() {
         return;
       }
       const nextRole = req.body?.role === 'admin' ? 'admin' : 'player';
+      const nextIsAdmin = nextRole === 'admin';
       target.role = nextRole;
-      if (nextRole !== 'admin') {
+      target.isAdmin = nextIsAdmin;
+      void setUserAdminFlagInNeon(target.id, nextIsAdmin);
+      if (!nextIsAdmin) {
         for (const [th, s] of adminSessions.entries()) {
-          if (s.userId === target.id) adminSessions.delete(th);
+          if (s.userId === target.id && !s.viaPinPortal) adminSessions.delete(th);
         }
       }
       for (const c of liveClients.values()) {
         if (c.userId === target.id) c.role = nextRole;
       }
-      logAudit(admin.username, 'user.role', target.username, nextRole);
+      logAudit(
+        admin.username,
+        'user.role',
+        target.username,
+        nextIsAdmin ? 'admin (permanent is_admin=true)' : 'player (is_admin=false)'
+      );
     } else if (action === 'grant') {
       if (!target.farmState) target.farmState = createInitialSaveState();
       const coins = Math.max(-100_000, Math.min(1_000_000, Math.round(Number(req.body?.coins) || 0)));

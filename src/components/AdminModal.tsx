@@ -27,6 +27,7 @@ import {
   ServerAnnouncement,
   adminDeleteChatMessage,
   adminDeleteMarketListing,
+  deleteAdminUser,
   fetchAdminOverview,
   fetchAdminStatus,
   fetchAdminUserSnapshot,
@@ -544,6 +545,77 @@ export const AdminModal: React.FC<{
     }
   };
 
+  const handleDeleteServerUser = async (targetId: string, username: string) => {
+    if (targetId === NPC_LUNG_ID) {
+      onToast(
+        en ? 'Main NPC cannot be deleted.' : 'ไม่สามารถลบบัญชี NPC หลักได้',
+        'warn'
+      );
+      return;
+    }
+    if (user?.id && targetId === user.id) {
+      onToast(
+        en ? 'You cannot delete your own account.' : 'ไม่สามารถลบบัญชีของตัวเองได้',
+        'warn'
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await deleteAdminUser(targetId);
+      if (res.ok) {
+        setLocalBanList(clearLocalPlayerBan(targetId));
+        setOverview((prev) =>
+          prev
+            ? {
+                ...prev,
+                users: prev.users.filter((u) => u.id !== targetId),
+                online: prev.online.filter((o) => o.userId !== targetId),
+                stats: {
+                  ...prev.stats,
+                  totalUsers: Math.max(0, prev.stats.totalUsers - 1),
+                },
+              }
+            : prev
+        );
+        try {
+          for (const key of ['sunnyvale_registered_players_v1', 'registeredUsers']) {
+            const raw = window.localStorage.getItem(key);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) {
+                window.localStorage.setItem(
+                  key,
+                  JSON.stringify(parsed.filter((p) => p?.id !== targetId))
+                );
+              }
+            }
+          }
+        } catch {
+          // ignore localStorage cleanup issues
+        }
+        setLocalPlayersVersion((v) => v + 1);
+        logLocalAudit('user.delete', username, `Permanently deleted account (${targetId})`);
+        onToast(
+          en
+            ? `Permanently deleted @${username}`
+            : `ลบบัญชี @${username} และข้อมูลในฐานข้อมูลถาวรแล้ว`,
+          'gold'
+        );
+        void loadStatusAndData();
+      } else {
+        onToast(res.error, 'warn');
+      }
+    } catch {
+      onToast(
+        en ? 'Failed to delete account' : 'ลบบัญชีไม่สำเร็จ กรุณาลองใหม่',
+        'warn'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleInspectServerFarm = async (targetId: string, displayName: string) => {
     if (targetId === NPC_LUNG_ID) {
       if (onEnterNpcAdminEditMode) {
@@ -958,6 +1030,7 @@ export const AdminModal: React.FC<{
                     logLocalAudit('user.wipe_local', activePlayerUid, 'Reset active farm');
                   }}
                   onServerUserAction={handleServerUserAction}
+                  onDeleteServerUser={handleDeleteServerUser}
                   onServerDataChanged={loadStatusAndData}
                   onLocalAudit={logLocalAudit}
                   onInspectServerFarm={handleInspectServerFarm}

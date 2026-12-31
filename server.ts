@@ -7,12 +7,16 @@ import express, { Request, Response, NextFunction } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  checkUserInNeon,
   closeNeonPool,
+  deleteUserCascadeFromNeon,
+  fetchExistingUserIdsFromNeon,
   fetchUserAdminFlagFromNeon,
   flushNeonPersist,
   getBankAccountFromNeon,
   getServerConfigValue,
   initNeonSchema,
+  isDirectDeletePruneCandidate,
   isNeonConfigured,
   isValidStoreKey,
   loadHydratedDbFromNeon,
@@ -1119,34 +1123,86 @@ function isUserAdmin(user: { role?: string; isAdmin?: boolean } | null | undefin
   return Boolean(user && (user.isAdmin || user.role === 'admin'));
 }
 
-async function syncUserAdminFromDb(user: StoredUser): Promise<boolean> {
+function purgeUserFromMemory(userId: string): StoredUser | null {
+  const idx = db.users.findIndex((u) => u.id === userId);
+  if (idx === -1) return null;
+  const removed = db.users.splice(idx, 1)[0];
+
+  for (const u of db.users) {
+    if (Array.isArray(u.friends) && u.friends.includes(userId)) {
+      u.friends = u.friends.filter((id) => id !== userId);
+    }
+    if (Array.isArray(u.blocked) && u.blocked.includes(userId)) {
+      u.blocked = u.blocked.filter((id) => id !== userId);
+    }
+    if (u.likedByDay && typeof u.likedByDay === 'object') {
+      for (const dayKey of Object.keys(u.likedByDay)) {
+        if (Array.isArray(u.likedByDay[dayKey])) {
+          u.likedByDay[dayKey] = u.likedByDay[dayKey].filter((id) => id !== userId);
+        }
+      }
+    }
+    if (u.wateredByDay && typeof u.wateredByDay === 'object') {
+      for (const dayKey of Object.keys(u.wateredByDay)) {
+        if (Array.isArray(u.wateredByDay[dayKey])) {
+          u.wateredByDay[dayKey] = u.wateredByDay[dayKey].filter((id) => id !== userId);
+        }
+      }
+    }
+  }
+
+  db.requests = (db.requests || []).filter(
+    (r) => r.fromUserId !== userId && r.toUserId !== userId
+  );
+  db.chat = (db.chat || []).filter((m) => m.fromUserId !== userId);
+  db.directMessages = (db.directMessages || []).filter(
+    (d) => d.senderId !== userId && d.receiverId !== userId
+  );
+  db.market = (db.market || []).filter((m) => m.sellerId !== userId);
+  db.marketPayouts = (db.marketPayouts || []).filter(
+    (p) => p.sellerId !== userId && p.buyerId !== userId
+  );
+  db.trades = (db.trades || []).filter(
+    (t) => t.fromUid !== userId && t.toUid !== userId
+  );
+
+  revokeUserSessions(userId);
+  disconnectUser(userId, 'บัญชีนี้ถูกลบออกจากระบบโดยผู้ดูแล');
+  return removed;
+}
+
+async function syncUserAdminFromDb(user: StoredUser): Promise<boolean | null> {
   if (!isNeonConfigured()) {
     const admin = isUserAdmin(user);
     user.isAdmin = admin;
     user.role = admin ? 'admin' : 'player';
     return admin;
   }
-  const dbFlag = await fetchUserAdminFlagFromNeon(user.id);
-  if (!dbFlag) {
+  const dbRes = await checkUserInNeon(user.id);
+  if (dbRes.status === 'missing' && isDirectDeletePruneCandidate(user)) {
+    purgeUserFromMemory(user.id);
+    return null;
+  }
+  if (dbRes.status !== 'found') {
     const admin = isUserAdmin(user);
     user.isAdmin = admin;
     user.role = admin ? 'admin' : 'player';
     return admin;
   }
   const prevAdmin = isUserAdmin(user);
-  user.isAdmin = dbFlag.isAdmin;
-  user.role = dbFlag.role;
-  if (prevAdmin !== dbFlag.isAdmin) {
+  user.isAdmin = dbRes.isAdmin;
+  user.role = dbRes.role;
+  if (prevAdmin !== dbRes.isAdmin) {
     for (const c of liveClients.values()) {
-      if (c.userId === user.id) c.role = dbFlag.role;
+      if (c.userId === user.id) c.role = dbRes.role;
     }
-    if (!dbFlag.isAdmin) {
+    if (!dbRes.isAdmin) {
       for (const [th, s] of adminSessions.entries()) {
         if (s.userId === user.id && !s.viaPinPortal) adminSessions.delete(th);
       }
     }
   }
-  return dbFlag.isAdmin;
+  return dbRes.isAdmin;
 }
 
 function getUnreadMailboxCount(user: StoredUser): number {
@@ -2312,6 +2368,10 @@ async function startServer() {
     }
 
     const adminGranted = await syncUserAdminFromDb(user);
+    if (adminGranted === null) {
+      res.status(401).json({ error: 'บัญชีนี้ถูกลบออกจากฐานข้อมูลแล้ว' });
+      return;
+    }
     user.lastSeenMs = Date.now();
     saveDb();
     const token = issueSession(user.id);
@@ -2371,6 +2431,10 @@ async function startServer() {
   app.get('/api/me', requireAuth, async (req: AuthedRequest, res) => {
     const me = req.authUser!;
     const adminGranted = await syncUserAdminFromDb(me);
+    if (adminGranted === null) {
+      res.status(401).json({ error: 'บัญชีนี้ถูกลบออกจากฐานข้อมูลแล้ว', code: 'ACCOUNT_DELETED' });
+      return;
+    }
     const clock = computeWorldClock(Date.now());
     let issuedAdmin: { token: string; expiresAtMs: number } | null = null;
     if (adminGranted) {
@@ -2733,7 +2797,9 @@ async function startServer() {
   // --- ADMIN PANEL PROTECTION (ENV OR ONE-TIME CLAIM + RBAC + RATE LIMIT) ---
   app.get('/api/admin/status', async (req, res) => {
     const found = lookupSessionUser(req);
-    const isDbAdmin = found ? await syncUserAdminFromDb(found.user) : false;
+    const syncedFlag = found ? await syncUserAdminFromDb(found.user) : false;
+    const isDbAdmin = syncedFlag === true;
+    const effectiveFound = syncedFlag === null ? null : found;
     const envConfigured = getEnvAdminPasscode().length > 0;
     const hasClaimedPasscode = !!db.adminConfig.passcodeHash;
     let adminUnlocked = false;
@@ -2752,7 +2818,7 @@ async function startServer() {
           adminUnlocked = true;
           adminEmail = aSess.adminEmail;
           sessionExpiry = aSess.expiresAtMs;
-        } else if (found && aSess.userId === found.user.id && isDbAdmin) {
+        } else if (effectiveFound && aSess.userId === effectiveFound.user.id && isDbAdmin) {
           adminUnlocked = true;
           sessionExpiry = aSess.expiresAtMs;
         }
@@ -2762,7 +2828,7 @@ async function startServer() {
       envConfigured,
       hasClaimedPasscode,
       needsInitialSetup: !envConfigured && !hasClaimedPasscode,
-      isSignedIn: !!found || adminUnlocked,
+      isSignedIn: !!effectiveFound || adminUnlocked,
       isAdminRole: isDbAdmin || adminUnlocked,
       adminUnlocked,
       adminEmail,
@@ -2849,7 +2915,20 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/admin/overview', requireAdmin, (_req, res) => {
+  app.get('/api/admin/overview', requireAdmin, async (_req, res) => {
+    // Sync accounts deleted directly inside Neon SQL Console so they vanish immediately
+    if (isNeonConfigured()) {
+      const dbIds = await fetchExistingUserIdsFromNeon();
+      if (dbIds && dbIds.size > 0) {
+        const nowSync = Date.now();
+        const missingIds = db.users
+          .filter((u) => isDirectDeletePruneCandidate(u, nowSync) && !dbIds.has(u.id))
+          .map((u) => u.id);
+        for (const mid of missingIds) {
+          purgeUserFromMemory(mid);
+        }
+      }
+    }
     const online = getPresenceList();
     const users = db.users
       .filter((u) => !u.isNpc)
@@ -3276,6 +3355,55 @@ async function startServer() {
     target.updatedAtMs = Date.now();
     saveDb();
     res.json({ ok: true, ...responseExtra });
+  });
+
+  app.delete('/api/admin/users/:userId', requireAdmin, async (req: AuthedRequest, res) => {
+    const admin = req.authUser!;
+    const userId = sanitizeText(req.params.userId, 80);
+    if (!userId) {
+      res.status(400).json({ error: 'ไม่พบรหัสบัญชีที่ต้องการลบ' });
+      return;
+    }
+    const target = db.users.find((u) => u.id === userId);
+    if (!target) {
+      res.status(404).json({ error: 'ไม่พบผู้เล่นนี้ในระบบ' });
+      return;
+    }
+    if (target.isNpc || target.id === NPC_LUNG_ID) {
+      res.status(400).json({ error: 'ไม่สามารถลบบัญชี NPC ของระบบได้' });
+      return;
+    }
+    if (target.id === admin.id) {
+      res.status(400).json({ error: 'ไม่สามารถลบบัญชีของตัวเองได้' });
+      return;
+    }
+
+    let affectedTables: Record<string, number> = {};
+    if (isNeonConfigured()) {
+      try {
+        const delRes = await deleteUserCascadeFromNeon(target.id);
+        affectedTables = delRes.affectedTables;
+      } catch {
+        res.status(500).json({ error: 'ลบข้อมูลจากฐานข้อมูล Neon ไม่สำเร็จ' });
+        return;
+      }
+    }
+
+    const removed = purgeUserFromMemory(target.id);
+    const removedUsername = removed?.username || target.username;
+    logAudit(
+      admin.username,
+      'user.delete',
+      removedUsername,
+      `permanently deleted account (${target.id}) and related database records`
+    );
+    saveDb();
+    res.json({
+      ok: true,
+      deletedUserId: target.id,
+      username: removedUsername,
+      affectedTables,
+    });
   });
 
   app.delete('/api/admin/chat/:msgId', requireAdmin, (req: AuthedRequest, res) => {

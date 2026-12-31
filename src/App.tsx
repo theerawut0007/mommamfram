@@ -2646,6 +2646,20 @@ export default function App() {
             if (isBanActive(meta.ban.isBanned, meta.ban.banExpiresAt)) {
               setSuspendedBan(meta.ban);
             }
+          } else if (res.status === 401 && meta?.code === 'ACCOUNT_DELETED') {
+            resetLocalCallState();
+            setPhoneOpen(false);
+            setSessionToken(null);
+            clearPersistedAuthSession();
+            setAuthUser(null);
+            setAdminUnlocked(false);
+            setIsAdminPanelOpen(false);
+            showToast(
+              lang === 'en'
+                ? 'This account has been deleted from the database.'
+                : 'บัญชีนี้ถูกลบออกจากฐานข้อมูลแล้ว',
+              'warn'
+            );
           }
           return;
         }

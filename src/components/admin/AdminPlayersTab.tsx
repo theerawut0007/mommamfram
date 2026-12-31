@@ -8,6 +8,7 @@ import {
   Save,
   Search,
   Shield,
+  Trash2,
   UserCheck,
   UserX,
   VolumeX,
@@ -64,6 +65,7 @@ export const AdminPlayersTab: React.FC<{
   onRevokeActive?: (req: ClawbackRequest, summaryLabel: string) => Promise<void>;
   onResetActiveFarm: () => void;
   onServerUserAction: (userId: string, payload: Record<string, unknown>, label: string) => Promise<void>;
+  onDeleteServerUser?: (userId: string, username: string) => Promise<void>;
   onServerDataChanged?: () => Promise<void>;
   onLocalAudit?: (action: string, target: string, detail: string) => void;
   onInspectServerFarm: (userId: string, displayName: string) => Promise<void>;
@@ -84,6 +86,7 @@ export const AdminPlayersTab: React.FC<{
   onRevokeActive,
   onResetActiveFarm,
   onServerUserAction,
+  onDeleteServerUser,
   onServerDataChanged,
   onLocalAudit,
   onInspectServerFarm,
@@ -121,6 +124,10 @@ export const AdminPlayersTab: React.FC<{
   const [banTarget, setBanTarget] = useState<AdminUserRow | null>(null);
   const [banReason, setBanReason] = useState('');
   const [banDuration, setBanDuration] = useState<BanDurationKey>('24h');
+
+  // Delete account modal state
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserRow | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
   // Server inventory clawback state
   const [clawbackUserId, setClawbackUserId] = useState<string | null>(null);
@@ -735,6 +742,21 @@ export const AdminPlayersTab: React.FC<{
                               <Ban className="w-3 h-3" />
                               {bannedNow ? t.unban : t.ban}
                             </button>
+                            {onDeleteServerUser && u.id !== NPC_LUNG_ID ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                data-testid={`gm-user-delete-btn-${u.id}`}
+                                onClick={() => {
+                                  setDeleteTarget(u);
+                                  setDeleteConfirmText('');
+                                }}
+                                className="px-2 py-1 rounded-md border border-red-300 bg-red-600/10 hover:bg-red-600 hover:text-white text-red-800 text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                {en ? 'Delete Account' : 'ลบบัญชี'}
+                              </button>
+                            ) : null}
                           </>
                         ) : null}
 
@@ -913,6 +935,104 @@ export const AdminPlayersTab: React.FC<{
                 className="px-4 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {en ? 'Confirm Ban' : 'ยืนยันการระงับบัญชี'}
+              </button>
+            </footer>
+          </form>
+        </div>
+      ) : null}
+
+      {/* Delete Account Confirmation Modal */}
+      {deleteTarget ? (
+        <div
+          className="fixed inset-0 z-[10001] bg-slate-950/70 backdrop-blur-[1px] flex items-center justify-center p-4"
+          data-testid="admin-delete-user-modal"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!onDeleteServerUser) return;
+              if (deleteConfirmText.trim().toLowerCase() !== deleteTarget.username.toLowerCase()) return;
+              const target = deleteTarget;
+              setDeleteTarget(null);
+              setDeleteConfirmText('');
+              await onDeleteServerUser(target.id, target.username);
+            }}
+            className="w-full max-w-md bg-white border-2 border-red-300 rounded-xl shadow-2xl overflow-hidden text-slate-900"
+          >
+            <header className="px-4 py-3 bg-red-600 text-white flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <h3 className="text-sm font-bold">
+                  {en
+                    ? `Delete Account @${deleteTarget.username}`
+                    : `ลบบัญชีถาวร @${deleteTarget.username}`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConfirmText('');
+                }}
+                className="p-1 rounded hover:bg-red-700 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </header>
+
+            <div className="p-4 space-y-3">
+              <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+                <div className="font-bold">
+                  {deleteTarget.displayName} (@{deleteTarget.username}) · LV.{Number(deleteTarget.level) || 1}
+                </div>
+                <p className="text-[11px] leading-relaxed">
+                  {en
+                    ? 'This will permanently delete the user account and all related records (farm, bank, messages, market listings, trades, friends, and active sessions) from Neon PostgreSQL. This action cannot be undone.'
+                    : 'การดำเนินการนี้จะลบบัญชีและข้อมูลที่เกี่ยวข้องทั้งหมดออกจากฐานข้อมูล Neon PostgreSQL อย่างถาวร (ฟาร์ม, ธนาคาร, ข้อความ, รายการตลาด, การเทรด, เพื่อน และเซสชันทั้งหมด) และไม่สามารถกู้คืนได้'}
+                </p>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  {en
+                    ? `Type "${deleteTarget.username}" to confirm deletion:`
+                    : `พิมพ์ "${deleteTarget.username}" เพื่อยืนยันการลบบัญชี:`}
+                </span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  data-testid="delete-user-confirm-input"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder={deleteTarget.username}
+                  className="w-full px-3 py-2 rounded-md border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-red-500/40"
+                />
+              </label>
+            </div>
+
+            <footer className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteConfirmText('');
+                }}
+                className="px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-medium cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  busy ||
+                  deleteConfirmText.trim().toLowerCase() !== deleteTarget.username.toLowerCase()
+                }
+                data-testid="delete-user-confirm-submit"
+                className="px-4 py-1.5 rounded-md bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer disabled:opacity-40"
+              >
+                {en ? 'Delete Permanently' : 'ยืนยันลบบัญชีถาวร'}
               </button>
             </footer>
           </form>

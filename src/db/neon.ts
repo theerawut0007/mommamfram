@@ -1137,20 +1137,114 @@ export async function setBankAccountInNeon(userId: string, data: unknown): Promi
   }
 }
 
+export type NeonUserFlagResult =
+  | { status: 'found'; isAdmin: boolean; role: 'player' | 'admin' }
+  | { status: 'missing' }
+  | { status: 'error' };
+
+export function isDirectDeletePruneCandidate(
+  user: { isNpc?: boolean; createdAtMs?: number },
+  nowMs = Date.now(),
+  graceMs = 5_000
+): boolean {
+  if (user.isNpc) return false;
+  const created = Number(user.createdAtMs || 0);
+  if (created > 0 && nowMs - created < graceMs) return false;
+  return true;
+}
+
+export async function checkUserInNeon(userId: string): Promise<NeonUserFlagResult> {
+  const p = getNeonPool();
+  if (!p) return { status: 'error' };
+  try {
+    const res = await p.query('SELECT is_admin, role FROM users WHERE id = $1 LIMIT 1', [userId]);
+    if (!res.rows.length) return { status: 'missing' };
+    const r = res.rows[0] as { is_admin?: boolean; role?: string };
+    const isAdmin = Boolean(r.is_admin) || r.role === 'admin';
+    return { status: 'found', isAdmin, role: isAdmin ? 'admin' : 'player' };
+  } catch (err) {
+    console.error('[Neon DB] User check error:', err instanceof Error ? err.message : String(err));
+    return { status: 'error' };
+  }
+}
+
 export async function fetchUserAdminFlagFromNeon(
   userId: string
 ): Promise<{ isAdmin: boolean; role: 'player' | 'admin' } | null> {
+  const res = await checkUserInNeon(userId);
+  return res.status === 'found' ? { isAdmin: res.isAdmin, role: res.role } : null;
+}
+
+export async function fetchExistingUserIdsFromNeon(): Promise<Set<string> | null> {
   const p = getNeonPool();
   if (!p) return null;
   try {
-    const res = await p.query('SELECT is_admin, role FROM users WHERE id = $1 LIMIT 1', [userId]);
-    if (!res.rows.length) return null;
-    const r = res.rows[0] as { is_admin?: boolean; role?: string };
-    const isAdmin = Boolean(r.is_admin) || r.role === 'admin';
-    return { isAdmin, role: isAdmin ? 'admin' : 'player' };
+    const res = await p.query('SELECT id FROM users');
+    const set = new Set<string>();
+    for (const r of res.rows) {
+      if (r && typeof r.id === 'string') set.add(r.id);
+    }
+    return set;
   } catch (err) {
-    console.error('[Neon DB] Admin flag read error:', err instanceof Error ? err.message : String(err));
+    console.error('[Neon DB] User IDs read error:', err instanceof Error ? err.message : String(err));
     return null;
+  }
+}
+
+export async function deleteUserCascadeFromNeon(
+  userId: string
+): Promise<{ deleted: boolean; affectedTables: Record<string, number> }> {
+  const p = getNeonPool();
+  if (!p) return { deleted: false, affectedTables: {} };
+  const client = await p.connect();
+  const affectedTables: Record<string, number> = {};
+  try {
+    await client.query('BEGIN');
+
+    const cleanupQueries: Array<[string, string]> = [
+      ['server_sessions', 'DELETE FROM server_sessions WHERE user_id = $1'],
+      ['admin_sessions', 'DELETE FROM admin_sessions WHERE user_id = $1'],
+      ['bank_accounts', 'DELETE FROM bank_accounts WHERE user_id = $1'],
+      ['friend_requests', 'DELETE FROM friend_requests WHERE from_user_id = $1 OR to_user_id = $1'],
+      ['direct_messages', 'DELETE FROM direct_messages WHERE sender_id = $1 OR receiver_id = $1'],
+      ['chat_messages', 'DELETE FROM chat_messages WHERE from_user_id = $1'],
+      ['market_payouts', 'DELETE FROM market_payouts WHERE seller_id = $1 OR buyer_id = $1'],
+      ['market_listings', 'DELETE FROM market_listings WHERE seller_id = $1'],
+      ['trades', 'DELETE FROM trades WHERE from_uid = $1 OR to_uid = $1'],
+    ];
+
+    for (const [table, sql] of cleanupQueries) {
+      const r = await client.query(sql, [userId]);
+      affectedTables[table] = r.rowCount ?? 0;
+    }
+
+    const friendsRes = await client.query(
+      `UPDATE users
+       SET friends = COALESCE((SELECT jsonb_agg(elem) FROM jsonb_array_elements_text(friends) AS elem WHERE elem <> $1), '[]'::jsonb)
+       WHERE friends ? $1`,
+      [userId]
+    );
+    affectedTables.friends_refs = friendsRes.rowCount ?? 0;
+
+    const blockedRes = await client.query(
+      `UPDATE users
+       SET blocked = COALESCE((SELECT jsonb_agg(elem) FROM jsonb_array_elements_text(blocked) AS elem WHERE elem <> $1), '[]'::jsonb)
+       WHERE blocked ? $1`,
+      [userId]
+    );
+    affectedTables.blocked_refs = blockedRes.rowCount ?? 0;
+
+    const userDel = await client.query('DELETE FROM users WHERE id = $1', [userId]);
+    affectedTables.users = userDel.rowCount ?? 0;
+
+    await client.query('COMMIT');
+    return { deleted: (userDel.rowCount ?? 0) > 0, affectedTables };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[Neon DB] Cascade user delete failed:', err instanceof Error ? err.message : String(err));
+    throw new Error('Failed to delete user from Neon database', { cause: err });
+  } finally {
+    client.release();
   }
 }
 

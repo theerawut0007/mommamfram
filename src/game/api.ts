@@ -655,6 +655,17 @@ export async function performAdminUserAction(
   });
 }
 
+export async function deleteAdminUser(userId: string) {
+  return apiFetch<{
+    ok: boolean;
+    deletedUserId: string;
+    username: string;
+    affectedTables?: Record<string, number>;
+  }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function adminDeleteChatMessage(msgId: string) {
   return apiFetch<{ ok: boolean }>(`/api/admin/chat/${encodeURIComponent(msgId)}`, {
     method: 'DELETE',

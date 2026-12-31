@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   NEON_SCHEMA_SQL,
   buildNeonPoolConfig,
+  isDirectDeletePruneCandidate,
   isValidStoreKey,
   mapDbRowToMarket,
   mapDbRowToPayout,
@@ -173,4 +174,12 @@ test('mapDbRowToMarket, mapDbRowToPayout, mapDbRowToTrade map fields cleanly', (
   assert.equal(tr.toAccepted, false);
   assert.equal(tr.status, 'open');
   assert.equal(tr.fromOffer.coins, 100);
+});
+
+test('isDirectDeletePruneCandidate protects NPCs and recently created users', () => {
+  const now = 1_700_000_010_000;
+  assert.equal(isDirectDeletePruneCandidate({ isNpc: true, createdAtMs: now - 60_000 }, now), false);
+  assert.equal(isDirectDeletePruneCandidate({ isNpc: false, createdAtMs: now - 1_000 }, now), false);
+  assert.equal(isDirectDeletePruneCandidate({ isNpc: false, createdAtMs: now - 10_000 }, now), true);
+  assert.equal(isDirectDeletePruneCandidate({ isNpc: false, createdAtMs: 0 }, now), true);
 });

@@ -15,6 +15,7 @@ export interface MeadowScatterOptions {
   originX: number;
   originZ: number;
   roadZ: number;
+  southFarmMaxZ?: number;
   drivewayX: number;
   drivewayZMin: number;
   pondCenter: { x: number; z: number; rx: number; rz: number };
@@ -612,6 +613,7 @@ export function createMeadowScatter(options: MeadowScatterOptions): MeadowScatte
     originX,
     originZ,
     roadZ,
+    southFarmMaxZ,
     drivewayX,
     drivewayZMin,
     pondCenter,
@@ -624,8 +626,8 @@ export function createMeadowScatter(options: MeadowScatterOptions): MeadowScatte
   const farmMinZ = originZ;
   const farmMaxZ = originZ + gridH * tileSize;
 
-  const cosS = Math.cos(-streamCenter.rotY);
-  const sinS = Math.sin(-streamCenter.rotY);
+  const cosS = Math.cos(streamCenter.rotY);
+  const sinS = Math.sin(streamCenter.rotY);
 
   const isInPondWater = (x: number, z: number, pad = 0): boolean => {
     const dx = (x - pondCenter.x) / (pondCenter.rx + pad);
@@ -662,8 +664,25 @@ export function createMeadowScatter(options: MeadowScatterOptions): MeadowScatte
     return false;
   };
 
-  const isInsidePlayable = (x: number, z: number, margin = 0.2): boolean =>
-    x > farmMinX + margin && x < farmMaxX - margin && z > farmMinZ + margin && z < farmMaxZ - margin;
+  const isInsidePlayable = (x: number, z: number, margin = 0.2): boolean => {
+    if (x > farmMinX + margin && x < farmMaxX - margin && z > farmMinZ + margin && z < farmMaxZ - margin) {
+      return true;
+    }
+    // Always exclude the dirt road strip & curbs so wild grass tufts never poke through the road
+    if (Math.abs(z - roadZ) < 1.65) {
+      return true;
+    }
+    if (
+      southFarmMaxZ !== undefined &&
+      x > farmMinX + margin &&
+      x < farmMaxX - margin &&
+      z > roadZ + 1.25 &&
+      z < southFarmMaxZ + margin
+    ) {
+      return true;
+    }
+    return false;
+  };
 
   const isOuterValid = (x: number, z: number): boolean => {
     if (isInsidePlayable(x, z, 0.05)) return false;
@@ -984,8 +1003,8 @@ export function createMeadowScatter(options: MeadowScatterOptions): MeadowScatte
       const lz = (rand() - 0.5) * streamCenter.length;
       const cosR = Math.cos(streamCenter.rotY);
       const sinR = Math.sin(streamCenter.rotY);
-      x = streamCenter.x + lx * cosR - lz * sinR;
-      z = streamCenter.z + lx * sinR + lz * cosR;
+      x = streamCenter.x + lx * cosR + lz * sinR;
+      z = streamCenter.z - lx * sinR + lz * cosR;
     }
     if (isOnRoad(x, z, 0.3) || isInsidePlayable(x, z, 0)) continue;
     _dummy.position.set(x, -0.02, z);

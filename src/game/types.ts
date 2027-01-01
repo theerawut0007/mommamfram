@@ -178,7 +178,28 @@ export type ZoneId =
   | 'east_meadow'
   | 'west_glade'
   | 'north_orchard'
-  | 'south_pasture';
+  | 'south_pasture'
+  | 'east_ext_1'
+  | 'east_ext_2'
+  | 'east_ext_3'
+  | 'east_ext_4'
+  | 'south_road_1'
+  | 'south_road_2'
+  | 'south_road_3'
+  | 'south_road_4'
+  | 'east_road_1'
+  | 'east_road_2'
+  | 'south_deep_1'
+  | 'south_deep_2'
+  | 'south_deep_3'
+  | 'south_deep_4'
+  | 'east_deep_1'
+  | 'east_deep_2'
+  | 'east_north_1'
+  | 'east_north_2'
+  | 'east_south_1'
+  | 'east_south_2'
+  | 'south_far_estate';
 
 export interface CropDef {
   id: CropId;
@@ -244,12 +265,22 @@ export interface ZoneDef {
   id: ZoneId;
   name: string;
   nameEn?: string;
+  side?: 'main' | 'across_road';
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
   unlockLevel: number;
   cost: number;
+  expReward?: number;
+  isRoadside?: boolean;
+  requiresPermit?: boolean;
+  hiddenDecor?: {
+    kind: PlaceableKind;
+    relX: number;
+    relZ: number;
+    rotation?: number;
+  };
   materials?: Partial<Record<MaterialId, number>>;
 }
 
@@ -291,6 +322,7 @@ export type MaterialId =
   | 'land_deed'
   | 'mallet'
   | 'marker_stake'
+  | 'expansion_permit'
   | 'axe'
   | 'saw'
   | 'dynamite'

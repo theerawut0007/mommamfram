@@ -241,6 +241,16 @@ export function MaterialIcon({ id, className = 'w-6 h-6' }: { id: import('../gam
           <path d="M9.5 6.5h9l-2 2.4 2 2.4h-9z" fill="#ef4444" stroke="#7f1d1d" strokeWidth="1.4" strokeLinejoin="round" />
         </svg>
       );
+    case 'expansion_permit':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="6" y="4.5" width="12" height="15" rx="2" fill="#fde68a" stroke="#92400e" strokeWidth="1.6" />
+          <rect x="4" y="3" width="16" height="3.2" rx="1.6" fill="#f59e0b" stroke="#78350f" strokeWidth="1.4" />
+          <rect x="4" y="17.8" width="16" height="3.2" rx="1.6" fill="#f59e0b" stroke="#78350f" strokeWidth="1.4" />
+          <path d="M9 10h6M9 13h4" stroke="#92400e" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="15" cy="14.5" r="2.2" fill="#dc2626" stroke="#7f1d1d" strokeWidth="1.1" />
+        </svg>
+      );
     case 'axe':
       return (
         <svg viewBox="0 0 24 24" className={className} aria-hidden="true">

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ZONES } from '../game/data';
 import {
   Calendar,
   Check,
@@ -423,7 +424,7 @@ export const AuthGateModal: React.FC<{
                       <MapPin className="w-3 h-3 text-[#d97706]" /> พื้นที่
                     </div>
                     <div className="text-sm font-display font-bold text-[#8a5500] tabular-nums">
-                      {(farmState.unlockedZones || ['starter']).length}/5
+                      {(farmState.unlockedZones || ['starter']).length}/{ZONES.length}
                     </div>
                   </div>
                   <div className="p-2 rounded-xl bg-[#f5ead4] border border-[#d6b990] text-center">

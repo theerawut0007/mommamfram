@@ -1,8 +1,12 @@
 import React from 'react';
-import { Anchor, Lock, Mountain, Train, UserCheck, X } from 'lucide-react';
-import { MATERIALS, PRODUCTS, SPECIAL_ZONES, ZONES } from '../game/data';
+import { Anchor, Lock, Mountain, Sparkles, Train, UserCheck, X } from 'lucide-react';
+import { MATERIALS, PLACEABLES, PRODUCTS, SPECIAL_ZONES, ZONES } from '../game/data';
 import { Lang, MATERIAL_EN, ORE_INFO, ZONE_EN, t } from '../game/i18n';
-import { getMissingMaterialsDiamondCost, isSpecialZoneUnlocked } from '../game/rules';
+import {
+  checkZoneUnlockEligibility,
+  getMissingMaterialsDiamondCost,
+  isSpecialZoneUnlocked,
+} from '../game/rules';
 import { MaterialId, OreId, ProductId, SaveState, ZoneId } from '../game/types';
 import { CoinIcon, DiamondIcon, MaterialIcon, ProductIcon } from './Icons';
 
@@ -59,37 +63,105 @@ export const ZoneExpandModal: React.FC<{
   if (!zDef) return null;
   const reqs = zDef.materials || {};
   const { missingCost } = getMissingMaterialsDiamondCost(state, reqs);
-  const levelOk = !!state.economyConfig?.unlockAllAreasOverride || state.level >= zDef.unlockLevel;
+  const elig = checkZoneUnlockEligibility(state, zoneId);
+  const overrideAll = Boolean(state.economyConfig?.unlockAllAreasOverride);
+  const levelOk = overrideAll || state.level >= zDef.unlockLevel;
+  const coinCost = overrideAll ? 0 : Math.max(0, Math.round(zDef.cost || 0));
+  const coinsOk = state.coins >= coinCost;
   const zoneName = lang === 'en' ? zDef.nameEn || ZONE_EN[zDef.id] || zDef.name : zDef.name;
+  const sizeText = `${zDef.maxX - zDef.minX + 1}×${zDef.maxZ - zDef.minZ + 1}`;
+  const isAcross = zDef.side === 'across_road';
+  const hiddenDecorDef = zDef.hiddenDecor ? PLACEABLES[zDef.hiddenDecor.kind] : null;
+  const matEntries = Object.entries(reqs) as Array<[MaterialId, number]>;
 
   return (
     <ModalFrame
       title={`${t(lang, 'expandLandTitle')} · ${zoneName}`}
-      icon={<span className="text-lg">🗺️</span>}
+      icon={<span className="text-lg">{isAcross ? '🛣️' : '🗺️'}</span>}
       onClose={onClose}
     >
-      <p className="text-xs text-[#6b4226] leading-relaxed">{t(lang, 'expandLandSubtitle')}</p>
-
-      <div className="p-2.5 rounded-xl bg-[#fff8ea] border-2 border-[#c8a372] flex items-center justify-between text-xs font-bold">
-        <span>
-          {t(lang, 'needLevel')} {zDef.unlockLevel}
-        </span>
-        <span className={levelOk ? 'text-[#2d7a32]' : 'text-[#b91c1c]'}>
-          LV.{state.level} / {zDef.unlockLevel} {levelOk ? '✓' : '🔒'}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <p className="text-[#6b4226] leading-relaxed flex-1 min-w-0">
+          {isAcross
+            ? lang === 'en'
+              ? 'Across-the-road expansion zone — unlock to clear obstacles and build freely.'
+              : 'พื้นที่ฝั่งตรงข้ามถนน — ปลดล็อกเพื่อเคลียร์ต้นไม้/หินและเริ่มตกแต่งได้ทันที'
+            : t(lang, 'expandLandSubtitle')}
+        </p>
+        <span className="px-2 py-0.5 rounded-lg bg-[#e8d5b3] border border-[#b89262] text-[10px] font-bold text-[#4a2e16] shrink-0">
+          {isAcross ? (lang === 'en' ? 'Across Road' : 'อีกฝั่งถนน') : lang === 'en' ? 'Main Farm' : 'ฟาร์มหลัก'} · {sizeText}
         </span>
       </div>
 
-      <div className="grid grid-cols-3 gap-2">
-        {(Object.entries(reqs) as Array<[MaterialId, number]>).map(([mid, need]) => {
+      {!elig.eligible ? (
+        <div className="p-2.5 rounded-xl bg-[#fee2e2] border-2 border-[#dc2626] text-xs font-bold text-[#991b1b] flex items-center gap-2">
+          <Lock className="w-4 h-4 shrink-0" />
+          <span>{lang === 'en' ? elig.messageEn || elig.message : elig.message}</span>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <div className="p-2.5 rounded-xl bg-[#fff8ea] border-2 border-[#c8a372] flex flex-col items-center justify-center text-center">
+          <div className="text-[10px] font-bold text-[#755032]">
+            {t(lang, 'needLevel')} {zDef.unlockLevel}
+          </div>
+          <div className={`text-xs font-bold mt-0.5 ${levelOk ? 'text-[#2d7a32]' : 'text-[#b91c1c]'}`}>
+            LV.{state.level} / {zDef.unlockLevel} {levelOk ? '✓' : '🔒'}
+          </div>
+        </div>
+        <div className="p-2.5 rounded-xl bg-[#fff8ea] border-2 border-[#c8a372] flex flex-col items-center justify-center text-center">
+          <div className="text-[10px] font-bold text-[#755032]">
+            {lang === 'en' ? 'Coin Cost' : 'ค่าขยายพื้นที่'}
+          </div>
+          <div
+            className={`text-xs font-bold mt-0.5 flex items-center gap-1 tabular-nums ${
+              coinsOk ? 'text-[#4a2e16]' : 'text-[#b91c1c]'
+            }`}
+          >
+            <CoinIcon className="w-3.5 h-3.5" />
+            <span>{coinCost.toLocaleString()}</span>
+          </div>
+        </div>
+        <div className="p-2.5 rounded-xl bg-[#ecfdf5] border-2 border-[#6ee7b7] flex flex-col items-center justify-center text-center col-span-2 sm:col-span-1">
+          <div className="text-[10px] font-bold text-[#065f46]">
+            {lang === 'en' ? 'Reward' : 'รางวัลที่ได้รับ'}
+          </div>
+          <div className="text-xs font-bold text-[#047857] mt-0.5 tabular-nums">
+            +{zDef.expReward || 0} EXP
+          </div>
+        </div>
+      </div>
+
+      {hiddenDecorDef ? (
+        <div className="p-2.5 rounded-xl bg-[#fef3c7] border-2 border-[#d97706] flex items-center gap-2.5 text-xs">
+          <Sparkles className="w-5 h-5 text-[#b45309] shrink-0" />
+          <div>
+            <div className="font-bold text-[#92400e]">
+              {lang === 'en' ? 'Hidden Special Decoration Unlocked!' : 'ปลดล็อกของตกแต่งพิเศษประจำพื้นที่!'}
+            </div>
+            <div className="text-[11px] text-[#78350f]">
+              {hiddenDecorDef.name} — {lang === 'en' ? 'Move, rotate, or store freely after unlocking' : 'ย้าย หมุน หรือเก็บเข้าคลังได้ทันทีหลังซื้อพื้นที่'}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className={`grid gap-2 ${matEntries.length >= 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
+        {matEntries.map(([mid, need]) => {
           const have = state.materials[mid] || 0;
           const ok = have >= need;
           const mDef = MATERIALS[mid];
           const label = lang === 'en' ? MATERIAL_EN[mid]?.name || mDef.name : mDef.name;
+          const isPermit = mid === 'expansion_permit';
           return (
             <div
               key={mid}
               className={`p-2.5 rounded-xl border-2 flex flex-col items-center gap-1 text-center ${
-                ok ? 'bg-[#e7f7dc] border-[#52a347]' : 'bg-[#fff3eb] border-[#d97706]'
+                ok
+                  ? 'bg-[#e7f7dc] border-[#52a347]'
+                  : isPermit
+                    ? 'bg-[#fef3c7] border-[#d97706]'
+                    : 'bg-[#fff3eb] border-[#d97706]'
               }`}
             >
               <MaterialIcon id={mid} className="w-8 h-8" />
@@ -105,7 +177,7 @@ export const ZoneExpandModal: React.FC<{
       <div className="flex flex-col sm:flex-row gap-2 pt-1">
         <button
           type="button"
-          disabled={!levelOk || missingCost > 0}
+          disabled={!elig.eligible || !coinsOk || missingCost > 0}
           onClick={() => {
             onUnlock(zoneId, false);
             onClose();
@@ -117,7 +189,7 @@ export const ZoneExpandModal: React.FC<{
         {missingCost > 0 ? (
           <button
             type="button"
-            disabled={!levelOk || state.diamonds < missingCost}
+            disabled={!elig.eligible || !coinsOk || state.diamonds < missingCost}
             onClick={() => {
               onUnlock(zoneId, true);
               onClose();

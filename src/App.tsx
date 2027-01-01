@@ -6198,6 +6198,7 @@ export default function App() {
           economyConfig={baseEconomyConfig}
           onApplyEconomyConfig={(cfg) => applyBaseAndEventConfig(cfg)}
           onUnlockAllAreas={() => engineRef.current?.adminUnlockAllAreas()}
+          onToggleZone={(zoneId, unlock) => engineRef.current?.adminToggleZone(zoneId, unlock)}
           onRefreshAllOrders={() => engineRef.current?.adminRefreshAllOrders()}
           onResetMysteryBoxQuota={() => engineRef.current?.adminResetMysteryBoxQuota()}
           onForceSpawnMysteryBox={() => engineRef.current?.adminForceSpawnMysteryBox()}

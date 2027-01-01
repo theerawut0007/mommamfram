@@ -5,14 +5,19 @@ import {
   Download,
   Factory,
   HardDrive,
+  Lock,
+  MapPin,
   RefreshCw,
+  ScrollText,
   Trees,
   Unlock,
   Upload,
 } from 'lucide-react';
+import { ZONES } from '../../game/data';
+import { ZONE_EN } from '../../game/i18n';
 import { BugReport, BugStatus, DebugErrorLog } from '../../game/phoneSocial';
 import { validateAndNormalizeFullSaveState } from '../../game/rules';
-import { SaveState } from '../../game/types';
+import { MaterialId, SaveState, ZoneId } from '../../game/types';
 import { AdminDebugConsole } from '../AdminDebugConsole';
 import { AdminLang, adminCopy } from './adminI18n';
 
@@ -56,6 +61,8 @@ export const AdminDebugTab: React.FC<{
   onUpdateBugStatus: (reportId: string, status: BugStatus) => void;
   onReplyBugReport: (reportId: string, text: string) => void;
   onUnlockAllAreas: () => void;
+  onToggleZone?: (zoneId: ZoneId, unlock: boolean) => void;
+  onGrantExpansionMaterial?: (id: MaterialId, qty: number) => void;
   onClearAllDebris: () => void;
   onFillAllMachines: () => void;
   onRefreshAllOrders: () => void;
@@ -70,6 +77,8 @@ export const AdminDebugTab: React.FC<{
   onUpdateBugStatus,
   onReplyBugReport,
   onUnlockAllAreas,
+  onToggleZone,
+  onGrantExpansionMaterial,
   onClearAllDebris,
   onFillAllMachines,
   onRefreshAllOrders,
@@ -168,6 +177,112 @@ export const AdminDebugTab: React.FC<{
             <span>{t.refreshOrders}</span>
           </button>
         </div>
+      </section>
+
+      {/* Land Expansion Testing Controls */}
+      <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-emerald-700" />
+            <h3 className="text-sm font-semibold text-slate-900">
+              {en ? 'Land Expansion Testing' : 'ทดสอบขยายพื้นที่ & อีกฝั่งถนน'}
+            </h3>
+          </div>
+          <span className="text-[11px] font-mono text-slate-500">
+            {farmState
+              ? `${farmState.unlockedZones.length} / ${ZONES.length} ${en ? 'unlocked' : 'โซน'}`
+              : ''}
+          </span>
+        </div>
+
+        {/* Quick grant expansion materials */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {(
+            [
+              { id: 'land_deed' as MaterialId, labelTh: '+10 โฉนดที่ดิน', labelEn: '+10 Land Deeds' },
+              { id: 'mallet' as MaterialId, labelTh: '+10 ค้อนไม้', labelEn: '+10 Mallets' },
+              { id: 'marker_stake' as MaterialId, labelTh: '+10 หลักเขต', labelEn: '+10 Marker Stakes' },
+              {
+                id: 'expansion_permit' as MaterialId,
+                labelTh: '+10 ใบอนุญาตขยาย',
+                labelEn: '+10 Expansion Permits',
+              },
+            ] as const
+          ).map((mat) => (
+            <button
+              key={mat.id}
+              type="button"
+              disabled={!onGrantExpansionMaterial}
+              onClick={() => onGrantExpansionMaterial?.(mat.id, 10)}
+              className={`px-2.5 py-2 rounded-md border text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40 ${
+                mat.id === 'expansion_permit'
+                  ? 'border-amber-300 bg-amber-50 hover:bg-amber-500 hover:text-white hover:border-amber-500 text-amber-900'
+                  : 'border-emerald-200 bg-emerald-50 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-emerald-900'
+              }`}
+            >
+              <ScrollText className="w-3.5 h-3.5 shrink-0" />
+              <span>{en ? mat.labelEn : mat.labelTh}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Per-zone unlock / lock toggles */}
+        {farmState && onToggleZone ? (
+          <div className="space-y-2.5 pt-1">
+            {(['main', 'across_road'] as const).map((side) => {
+              const sideZones = ZONES.filter((z) => z.id !== 'starter' && (z.side ?? 'main') === side);
+              return (
+                <div key={side} className="space-y-1.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    {side === 'main'
+                      ? en
+                        ? 'Main Farm Zones'
+                        : 'โซนฟาร์มหลัก'
+                      : en
+                        ? 'Across-the-Road Zones'
+                        : 'โซนอีกฝั่งถนน'}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {sideZones.map((z) => {
+                      const unlocked = farmState.unlockedZones.includes(z.id);
+                      const zLabel = en ? ZONE_EN[z.id] || z.nameEn : z.name;
+                      return (
+                        <button
+                          key={z.id}
+                          type="button"
+                          onClick={() => onToggleZone(z.id, !unlocked)}
+                          className={`px-2.5 py-2 rounded-md border text-left text-[11px] flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            unlocked
+                              ? 'border-emerald-300 bg-emerald-50/80 hover:bg-red-50 hover:border-red-300 text-emerald-900 hover:text-red-800'
+                              : 'border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 hover:text-emerald-900'
+                          }`}
+                        >
+                          <span className="truncate font-medium">
+                            {zLabel}
+                            {z.requiresPermit ? ' ★' : ''}
+                          </span>
+                          <span className="inline-flex items-center gap-1 shrink-0 font-semibold">
+                            {unlocked ? (
+                              <>
+                                <Lock className="w-3 h-3" />
+                                {en ? 'Lock' : 'ล็อก'}
+                              </>
+                            ) : (
+                              <>
+                                <Unlock className="w-3 h-3" />
+                                {en ? 'Unlock' : 'เปิด'}
+                              </>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </section>
 
       {/* localStorage Memory Usage */}

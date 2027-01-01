@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { AnimalRig } from './animalPhysics';
-import { PLACEABLES, TILE_SIZE } from './data';
+import {
+  BRIDGE_ARCH_HEIGHT,
+  BRIDGE_SPAN_LEN,
+  PLACEABLES,
+  ROAD_BASE_Y,
+  ROAD_WORLD_WIDTH,
+  TILE_SIZE,
+  getRoadDeckSlope,
+  getRoadDeckY,
+} from './data';
 import { ProceduralTextures } from './textures';
 import { AnimalKind, CropId, PlaceableKind } from './types';
 
@@ -3281,7 +3290,9 @@ export function buildPineTree(m: FarmMaterials, scale = 1): THREE.Group {
   return g;
 }
 
-function buildBush(m: FarmMaterials): THREE.Group {
+let sharedBushBerryMat: THREE.MeshStandardMaterial | null = null;
+
+export function buildBush(m: FarmMaterials, scale = 1): THREE.Group {
   const g = new THREE.Group();
   const b1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38, 1), m.grassMid);
   b1.position.set(0, 0.3, 0);
@@ -3289,18 +3300,21 @@ function buildBush(m: FarmMaterials): THREE.Group {
   const b2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 1), m.grassDark);
   b2.position.set(0.26, 0.22, 0.14);
   g.add(b2);
-  const berryMat = new THREE.MeshStandardMaterial({ color: 0xd9383a, roughness: 0.45 });
+  if (!sharedBushBerryMat) {
+    sharedBushBerryMat = new THREE.MeshStandardMaterial({ color: 0xd9383a, roughness: 0.45 });
+  }
   for (let i = 0; i < 4; i++) {
-    const berry = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), berryMat);
+    const berry = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), sharedBushBerryMat);
     berry.position.set(Math.cos(i * 1.6) * 0.28, 0.36 + (i % 2) * 0.1, Math.sin(i * 1.6) * 0.28);
     g.add(berry);
   }
+  g.scale.setScalar(scale);
   addShadowDisc(g, 0.52, 0.52, m, 0.42);
   enableShadows(g);
   return g;
 }
 
-function buildRock(m: FarmMaterials): THREE.Group {
+export function buildRock(m: FarmMaterials, scale = 1): THREE.Group {
   const g = new THREE.Group();
   const r1 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), m.stone);
   r1.scale.set(1.15, 0.78, 0.92);
@@ -3310,6 +3324,7 @@ function buildRock(m: FarmMaterials): THREE.Group {
   r2.scale.set(1.1, 0.72, 1.0);
   r2.position.set(0.3, 0.16, 0.18);
   g.add(r2);
+  g.scale.setScalar(scale);
   addShadowDisc(g, 0.55, 0.48, m, 0.42);
   enableShadows(g);
   return g;
@@ -7600,6 +7615,243 @@ export function buildBankKiosk(m: FarmMaterials): THREE.Group {
   addPottedPlant(g, 1.24, 0, 1.02, m, 0xf5b942, 0.78);
 
   g.userData.special = 'bank';
+  enableShadows(g);
+  return g;
+}
+
+/**
+ * Builds a cozy low-poly arched timber-and-stone road bridge centered at local X = 0, Z = 0.
+ * Deck surface aligns tangentially flush with `baseRoadY` at x = ±spanLen / 2 and arches
+ * smoothly over the stream channel using the shared `getRoadDeckY` / `getRoadDeckSlope` helpers.
+ */
+export function buildRoadBridge(
+  m: FarmMaterials,
+  spanLen = BRIDGE_SPAN_LEN,
+  roadWidth = ROAD_WORLD_WIDTH,
+  baseRoadY = ROAD_BASE_Y,
+  archHeight = BRIDGE_ARCH_HEIGHT
+): THREE.Group {
+  const g = new THREE.Group();
+  const half = spanLen / 2;
+  const deckW = roadWidth + 0.16;
+  const deckThick = 0.16;
+  const deckLocalY = (lx: number) => getRoadDeckY(lx, 0, spanLen, baseRoadY, archHeight);
+  const deckLocalSlope = (lx: number) => getRoadDeckSlope(lx, 0, spanLen, archHeight);
+
+  // 1. Stone bank abutments & flared wing walls anchoring flush to both road banks
+  [-1, 1].forEach((end) => {
+    const ax = end * (half - 0.18);
+    // Broad stone foundation slab under deck entry
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.56, deckW + 0.75), m.stoneDark);
+    base.position.set(ax, baseRoadY - 0.28, 0);
+    g.add(base);
+
+    // Subtle stone threshold cap flush with road surface so wheels transition seamlessly
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, deckW + 0.55), m.stone);
+    cap.position.set(end * (half + 0.12), baseRoadY - 0.035, 0);
+    g.add(cap);
+
+    // Flared low stone wing walls & coping stones on north/south corners
+    [-1, 1].forEach((side) => {
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.62, 0.34), m.stone);
+      wing.position.set(end * (half - 0.05), baseRoadY + 0.14, side * (deckW / 2 + 0.24));
+      wing.rotation.y = end * side * -0.22;
+      g.add(wing);
+
+      const wingCap = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.1, 0.4), m.stoneDark);
+      wingCap.position.set(end * (half - 0.05), baseRoadY + 0.48, side * (deckW / 2 + 0.24));
+      wingCap.rotation.y = end * side * -0.22;
+      g.add(wingCap);
+
+      // Anchor stone pier block supporting corner lantern post
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.92, 0.46), m.stoneDark);
+      pier.position.set(end * (half - 0.16), baseRoadY + 0.16, side * (deckW / 2 + 0.2));
+      g.add(pier);
+      const pierCap = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.1, 0.54), m.stone);
+      pierCap.position.set(end * (half - 0.16), baseRoadY + 0.66, side * (deckW / 2 + 0.2));
+      g.add(pierCap);
+    });
+  });
+
+  // 2. Submerged stone footings & sturdy timber support pillars directly inside the stream channel
+  const pillarXs = [-1.35, 1.35];
+  pillarXs.forEach((px) => {
+    const pyTop = deckLocalY(px) - deckThick - 0.02;
+    const pillarBottom = -0.48;
+    const pillarH = pyTop - pillarBottom;
+    // Cross-beam tie resting underneath the deck stringers
+    const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, deckW + 0.36), m.woodDark);
+    crossBeam.position.set(px, pyTop - 0.06, 0);
+    g.add(crossBeam);
+
+    [-1, 0, 1].forEach((sz) => {
+      const pz = sz * (deckW * 0.42);
+      const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, pillarH, 8), m.woodDark);
+      piling.position.set(px, pillarBottom + pillarH / 2, pz);
+      g.add(piling);
+
+      // Iron reinforcement band wrapping each timber piling
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.175, 0.08, 8), m.metalDark);
+      band.position.set(px, Math.max(0.12, pyTop - 0.28), pz);
+      g.add(band);
+
+      // Mossy stone footing collar emerging slightly above the waterline
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.24, 8), m.stoneDark);
+      collar.position.set(px, 0.0, pz);
+      g.add(collar);
+    });
+
+    // Diagonal brace connecting outer pilings beneath the bridge deck
+    [-1, 1].forEach((dir) => {
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.1), m.wood);
+      brace.position.set(px, Math.max(0.16, pyTop - 0.38), dir * (deckW * 0.21));
+      brace.rotation.x = dir * 0.92;
+      g.add(brace);
+    });
+  });
+
+  // 3. Arched structural timber stringers beneath the plank deck
+  const segCount = 24;
+  const segLen = spanLen / segCount;
+  for (let i = 0; i < segCount; i++) {
+    const x0 = -half + i * segLen;
+    const x1 = x0 + segLen;
+    const xm = (x0 + x1) / 2;
+    const y0 = deckLocalY(x0);
+    const y1 = deckLocalY(x1);
+    const ym = (y0 + y1) / 2;
+    const chord = Math.hypot(segLen, y1 - y0);
+    const ang = Math.atan2(y1 - y0, segLen);
+
+    [-1, 0, 1].forEach((beamIdx) => {
+      const bz = beamIdx * (deckW * 0.42);
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(chord + 0.04, beamIdx === 0 ? 0.18 : 0.24, beamIdx === 0 ? 0.2 : 0.24),
+        m.woodDark
+      );
+      beam.position.set(xm, ym - 0.21, bz);
+      beam.rotation.z = ang;
+      g.add(beam);
+    });
+  }
+
+  // 4. Slightly staggered low-poly wooden deck planks following the smooth cosine arch
+  const plankCount = 28;
+  const plankPitch = spanLen / plankCount;
+  const woodPool = [m.wood, m.woodLight, m.woodDark];
+  for (let i = 0; i < plankCount; i++) {
+    const px = -half + (i + 0.5) * plankPitch;
+    const py = deckLocalY(px);
+    const slope = deckLocalSlope(px);
+    const ang = Math.atan(slope);
+    const staggerZ = ((i % 3) - 1) * 0.035;
+    const plank = new THREE.Mesh(
+      new THREE.BoxGeometry(plankPitch * 0.89, 0.09, deckW + (i % 2 === 0 ? 0.12 : 0.04)),
+      woodPool[(i * 7 + (i % 2)) % 3]
+    );
+    plank.position.set(px, py - 0.042, staggerZ);
+    plank.rotation.z = ang;
+    g.add(plank);
+  }
+
+  // 5. Timber curb rails (wheel guards) & side balustrades with diagonal cross-bracing
+  const postCount = 7;
+  const postXs: number[] = [];
+  for (let i = 0; i < postCount; i++) {
+    const t = i / (postCount - 1);
+    postXs.push(-(half - 0.42) + t * (spanLen - 0.84));
+  }
+
+  [-1, 1].forEach((side) => {
+    const railZ = side * (deckW / 2 + 0.09);
+
+    // Timber curb guard hugging deck edge
+    for (let i = 0; i < segCount; i++) {
+      const x0 = -half + i * segLen;
+      const x1 = x0 + segLen;
+      const xm = (x0 + x1) / 2;
+      const y0 = deckLocalY(x0);
+      const y1 = deckLocalY(x1);
+      const chord = Math.hypot(segLen, y1 - y0);
+      const ang = Math.atan2(y1 - y0, segLen);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(chord + 0.03, 0.14, 0.16), m.woodDark);
+      curb.position.set(xm, (y0 + y1) / 2 + 0.05, railZ);
+      curb.rotation.z = ang;
+      g.add(curb);
+    }
+
+    // Vertical railing posts + cap blocks
+    postXs.forEach((px, idx) => {
+      const py = deckLocalY(px);
+      const isEnd = idx === 0 || idx === postXs.length - 1;
+      const postH = isEnd ? 0.96 : 0.78;
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(isEnd ? 0.18 : 0.14, postH, isEnd ? 0.18 : 0.14),
+        isEnd ? m.woodDark : m.wood
+      );
+      post.position.set(px, py + postH / 2 - 0.02, railZ);
+      g.add(post);
+
+      const postCap = new THREE.Mesh(
+        new THREE.BoxGeometry(isEnd ? 0.24 : 0.19, 0.07, isEnd ? 0.24 : 0.19),
+        m.woodDark
+      );
+      postCap.position.set(px, py + postH, railZ);
+      g.add(postCap);
+    });
+
+    // Upper handrail, mid rail & diagonal X cross-bracing between adjacent posts
+    for (let i = 0; i < postXs.length - 1; i++) {
+      const x0 = postXs[i];
+      const x1 = postXs[i + 1];
+      const xm = (x0 + x1) / 2;
+      const y0 = deckLocalY(x0);
+      const y1 = deckLocalY(x1);
+      const ym = (y0 + y1) / 2;
+      const chord = Math.hypot(x1 - x0, y1 - y0);
+      const ang = Math.atan2(y1 - y0, x1 - x0);
+
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(chord + 0.06, 0.095, 0.13), m.woodDark);
+      topRail.position.set(xm, ym + 0.72, railZ);
+      topRail.rotation.z = ang;
+      g.add(topRail);
+
+      const midRail = new THREE.Mesh(new THREE.BoxGeometry(chord + 0.02, 0.065, 0.08), m.wood);
+      midRail.position.set(xm, ym + 0.38, railZ);
+      midRail.rotation.z = ang;
+      g.add(midRail);
+
+      // Diagonal timber cross-brace inside each railing bay
+      const diagLen = Math.hypot(x1 - x0 - 0.12, 0.56);
+      const diagAng = Math.atan2(0.56, x1 - x0 - 0.12);
+      const d1 = new THREE.Mesh(new THREE.BoxGeometry(diagLen, 0.055, 0.05), m.woodLight);
+      d1.position.set(xm, ym + 0.38, railZ);
+      d1.rotation.z = ang + diagAng;
+      g.add(d1);
+      const d2 = new THREE.Mesh(new THREE.BoxGeometry(diagLen, 0.055, 0.05), m.woodLight);
+      d2.position.set(xm, ym + 0.38, railZ);
+      d2.rotation.z = ang - diagAng;
+      g.add(d2);
+    }
+
+    // 4 Vintage corner iron lantern posts with warm hanging lanterns
+    [-1, 1].forEach((end) => {
+      const lx = end * (half - 0.16);
+      const lz = side * (deckW / 2 + 0.2);
+      const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.052, 0.92, 6), m.metalDark);
+      lampPost.position.set(lx, baseRoadY + 1.15, lz);
+      g.add(lampPost);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.24), m.metalDark);
+      arm.position.set(lx, baseRoadY + 1.58, lz - side * 0.11);
+      g.add(arm);
+      addHangingLantern(g, lx, baseRoadY + 1.56, lz - side * 0.2, m, {
+        chainLen: 0.08,
+        scale: 0.72,
+        withHalo: true,
+      });
+    });
+  });
+
   enableShadows(g);
   return g;
 }

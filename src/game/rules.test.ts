@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialSaveState, PLACEABLES, PRODUCTS, RECIPES } from './data';
+import {
+  BRIDGE_ARCH_HEIGHT,
+  BRIDGE_CENTER_X,
+  BRIDGE_SPAN_LEN,
+  GRID_H,
+  GRID_H_MAIN,
+  GRID_W,
+  ROAD_BASE_Y,
+  ROAD_Z_MAX,
+  ROAD_Z_MIN,
+  ZONES,
+  createInitialSaveState,
+  getRoadDeckSlope,
+  getRoadDeckY,
+  PLACEABLES,
+  PRODUCTS,
+  RECIPES,
+} from './data';
 import {
   acceptNpcVisitor,
   addExp,
@@ -11,6 +28,7 @@ import {
   canPlaceItem,
   canUpgradeStorageWithParts,
   checkUncleAutoBuyRoadside,
+  checkZoneUnlockEligibility,
   claimAchievement,
   claimDailyQuest,
   clearObstacle,
@@ -39,6 +57,7 @@ import {
   harvestOrchardTree,
   harvestPlot,
   hireTom,
+  isRoadTile,
   MYSTERY_BOX_EXTRA_DIAMOND_COST,
   getMysteryBoxRemainingFree,
   mineExtract,
@@ -57,6 +76,7 @@ import {
   speedUpMachineJob,
   speedUpPlot,
   startProduction,
+  toggleZoneForAdmin,
   unlockMachineSlot,
   unlockZoneWithMaterials,
   upgradeStorageWithCoins,
@@ -908,4 +928,210 @@ test('Machine Mastery (1–3 stars) handles legacy saves and applies coin, EXP, 
   const addedJob = bakery.queue![bakery.queue!.length - 1];
   assert.equal(addedJob.readyAt - addedJob.startedAt, discountedSec);
 });
+
+test('two-sided road tiles are non-buildable and across-the-road zones enforce prerequisite & adjacency gates', () => {
+  const state = createInitialSaveState();
+  // Road tiles z = 20..21 are never buildable
+  assert.equal(isRoadTile(19), false);
+  assert.equal(isRoadTile(20), true);
+  assert.equal(isRoadTile(21), true);
+  assert.equal(isRoadTile(22), false);
+  assert.equal(canPlaceItem(state, 'flower_bed', 8, 20, 0), false);
+  assert.equal(canPlaceItem(state, 'flower_bed', 8, 21, 0), false);
+  // Locked across-the-road tile cannot be built on
+  assert.equal(canPlaceItem(state, 'flower_bed', 6, 23, 0), false);
+
+  // At LV.10 without south_pasture unlocked, across-the-road roadside zone is gated
+  state.level = 10;
+  const blockedRoad = checkZoneUnlockEligibility(state, 'south_road_1');
+  assert.equal(blockedRoad.eligible, false);
+  assert.equal(blockedRoad.reason, 'need_main_roadside');
+
+  // Unlocking south_pasture unlocks Row 1 eligibility
+  state.unlockedZones.push('south_pasture');
+  assert.equal(checkZoneUnlockEligibility(state, 'south_road_1').eligible, true);
+
+  // Or reaching LV.22 bypasses the main roadside prerequisite
+  state.unlockedZones = ['starter'];
+  state.level = 22;
+  assert.equal(checkZoneUnlockEligibility(state, 'south_road_2').eligible, true);
+
+  // Row 2 across-the-road zone requires an adjacent Row 1 zone to be unlocked first
+  const deepBlocked = checkZoneUnlockEligibility(state, 'south_deep_2');
+  assert.equal(deepBlocked.eligible, false);
+  assert.equal(deepBlocked.reason, 'not_adjacent');
+});
+
+test('unlocking across-the-road zones spends coins & permits, grants EXP, and transfers hidden decor ownership', () => {
+  const state = createInitialSaveState();
+  state.level = 24;
+  state.coins = 5000;
+  state.exp = 0;
+  state.materials.land_deed = 20;
+  state.materials.mallet = 20;
+  state.materials.marker_stake = 20;
+  state.materials.expansion_permit = 0;
+  state.unlockedZones.push('south_pasture');
+
+  // Unlock south_road_2 (costs 400 coins, 85 EXP, hidden fountain)
+  const coinsBefore = state.coins;
+  const rRoad = unlockZoneWithMaterials(state, 'south_road_2');
+  assert.equal(rRoad.ok, true);
+  assert.equal(rRoad.coinsSpent, 400);
+  assert.equal(rRoad.expEarned, 85);
+  assert.equal(rRoad.unlockedDecorKind, 'fountain');
+  assert.equal(state.coins, coinsBefore - 400);
+  assert.ok(state.unlockedZones.includes('south_road_2'));
+  assert.equal(canPlaceItem(state, 'flower_bed', 5, 22, 0), true);
+  assert.ok(state.items.some((it) => it.kind === 'fountain'));
+
+  // Now south_deep_2 is adjacent, but requires 2 expansion_permits
+  assert.equal(checkZoneUnlockEligibility(state, 'south_deep_2').eligible, true);
+  assert.equal(unlockZoneWithMaterials(state, 'south_deep_2', false).reason, 'missing_parts');
+
+  state.materials.expansion_permit = 3;
+  const rDeep = unlockZoneWithMaterials(state, 'south_deep_2');
+  assert.equal(rDeep.ok, true);
+  assert.equal(state.materials.expansion_permit, 1);
+  assert.equal(rDeep.unlockedDecorKind, 'gazebo');
+  assert.ok(state.items.some((it) => it.kind === 'gazebo'));
+
+  // Admin toggle cleanly locks and unlocks zones
+  toggleZoneForAdmin(state, 'south_deep_2', false);
+  assert.equal(state.unlockedZones.includes('south_deep_2'), false);
+  toggleZoneForAdmin(state, 'south_deep_2', true);
+  assert.equal(state.unlockedZones.includes('south_deep_2'), true);
+});
+
+test('rightward extended zones on both sides enforce Hay Day adjacency and grant hidden decor', () => {
+  const state = createInitialSaveState();
+  state.level = 30;
+  state.coins = 20000;
+  state.materials.land_deed = 50;
+  state.materials.mallet = 50;
+  state.materials.marker_stake = 50;
+  state.materials.expansion_permit = 10;
+
+  // Main Farm rightward zones require east_meadow first
+  assert.equal(checkZoneUnlockEligibility(state, 'east_ext_1').reason, 'not_adjacent');
+  state.unlockedZones.push('east_meadow');
+  assert.equal(checkZoneUnlockEligibility(state, 'east_ext_1').eligible, true);
+  assert.equal(checkZoneUnlockEligibility(state, 'east_ext_3').reason, 'not_adjacent');
+
+  const r1 = unlockZoneWithMaterials(state, 'east_ext_1');
+  assert.equal(r1.ok, true);
+  assert.equal(r1.unlockedDecorKind, 'sakura_tree');
+  assert.ok(state.items.some((it) => it.kind === 'sakura_tree' && it.x === 22 && it.z === 6));
+  assert.equal(canPlaceItem(state, 'flower_bed', 20, 4, 0), true);
+
+  // Now east_ext_3 is eligible extending further right
+  assert.equal(checkZoneUnlockEligibility(state, 'east_ext_3').eligible, true);
+  const r3 = unlockZoneWithMaterials(state, 'east_ext_3');
+  assert.equal(r3.ok, true);
+  assert.equal(r3.unlockedDecorKind, 'gazebo');
+
+  // Across-the-road rightward zones require roadside adjacency & permit for deep row
+  assert.equal(checkZoneUnlockEligibility(state, 'east_road_1').eligible, true); // level >= 22
+  assert.equal(checkZoneUnlockEligibility(state, 'east_deep_1').reason, 'not_adjacent');
+  const er1 = unlockZoneWithMaterials(state, 'east_road_1');
+  assert.equal(er1.ok, true);
+  assert.equal(er1.unlockedDecorKind, 'lantern');
+  assert.equal(checkZoneUnlockEligibility(state, 'east_deep_1').eligible, true);
+  const ed1 = unlockZoneWithMaterials(state, 'east_deep_1');
+  assert.equal(ed1.ok, true);
+  assert.equal(ed1.unlockedDecorKind, 'fountain');
+  assert.ok(state.items.some((it) => it.kind === 'fountain' && it.x === 22 && it.z === 29));
+  assert.equal(canPlaceItem(state, 'flower_bed', 20, 27, 0), true);
+  // Road tiles remain non-buildable even on the extended rightward stretch
+  assert.equal(canPlaceItem(state, 'flower_bed', 24, 20, 0), false);
+  assert.equal(canPlaceItem(state, 'flower_bed', 28, 21, 0), false);
+});
+
+test('main farm and across-the-road sides are perfectly symmetrical (width, depth, tiles, zone count, zero gaps/overlaps)', () => {
+  const mainZones = ZONES.filter((z) => (z.side ?? 'main') === 'main');
+  const acrossZones = ZONES.filter((z) => z.side === 'across_road');
+
+  // Equal zone counts (13 each)
+  assert.equal(mainZones.length, acrossZones.length);
+  assert.equal(mainZones.length, 13);
+
+  const checkRectCoverage = (zones: typeof ZONES, expectZ0: number, expectZ1: number) => {
+    const seen = new Set<string>();
+    let totalArea = 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+
+    for (const z of zones) {
+      minX = Math.min(minX, z.minX);
+      maxX = Math.max(maxX, z.maxX);
+      minZ = Math.min(minZ, z.minZ);
+      maxZ = Math.max(maxZ, z.maxZ);
+      for (let x = z.minX; x <= z.maxX; x++) {
+        for (let gz = z.minZ; gz <= z.maxZ; gz++) {
+          const key = `${x},${gz}`;
+          assert.equal(seen.has(key), false, `Overlapping tile ${key} in zone ${z.id}`);
+          seen.add(key);
+          totalArea += 1;
+        }
+      }
+    }
+
+    assert.equal(minX, 0);
+    assert.equal(maxX, GRID_W - 1);
+    assert.equal(minZ, expectZ0);
+    assert.equal(maxZ, expectZ1);
+    const expectedArea = GRID_W * (expectZ1 - expectZ0 + 1);
+    assert.equal(totalArea, expectedArea);
+    return { w: maxX - minX + 1, d: maxZ - minZ + 1, totalArea };
+  };
+
+  const mainCov = checkRectCoverage(mainZones, 0, ROAD_Z_MIN - 1);
+  const acrossCov = checkRectCoverage(acrossZones, ROAD_Z_MAX + 1, GRID_H - 1);
+  assert.equal(mainCov.w, acrossCov.w);
+  assert.equal(mainCov.d, acrossCov.d);
+  assert.equal(mainCov.d, GRID_H_MAIN);
+  assert.equal(mainCov.totalArea, acrossCov.totalArea);
+
+  // Verify new corner & estate zones respect adjacency
+  const state = createInitialSaveState();
+  state.level = 30;
+  assert.equal(checkZoneUnlockEligibility(state, 'east_north_1').reason, 'not_adjacent');
+  assert.equal(checkZoneUnlockEligibility(state, 'east_south_1').reason, 'not_adjacent');
+  assert.equal(checkZoneUnlockEligibility(state, 'south_far_estate').reason, 'not_adjacent');
+  state.unlockedZones.push('north_orchard', 'south_pasture', 'south_deep_2');
+  assert.equal(checkZoneUnlockEligibility(state, 'east_north_1').eligible, true);
+  assert.equal(checkZoneUnlockEligibility(state, 'east_south_1').eligible, true);
+  assert.equal(checkZoneUnlockEligibility(state, 'south_far_estate').eligible, true);
+});
+
+test('3D arched bridge deck connects tangentially flush with road and clears water surface', () => {
+  const half = BRIDGE_SPAN_LEN / 2;
+  const west = BRIDGE_CENTER_X - half;
+  const east = BRIDGE_CENTER_X + half;
+
+  // Flat outside bridge and flush at both banks
+  assert.equal(getRoadDeckY(0), ROAD_BASE_Y);
+  assert.equal(getRoadDeckY(west - 2), ROAD_BASE_Y);
+  assert.equal(getRoadDeckY(east + 2), ROAD_BASE_Y);
+  assert.ok(Math.abs(getRoadDeckY(west) - ROAD_BASE_Y) < 1e-9);
+  assert.ok(Math.abs(getRoadDeckY(east) - ROAD_BASE_Y) < 1e-9);
+
+  // Tangential zero slope at both ends and arch peak
+  assert.ok(Math.abs(getRoadDeckSlope(west)) < 1e-9);
+  assert.ok(Math.abs(getRoadDeckSlope(east)) < 1e-9);
+  assert.ok(Math.abs(getRoadDeckSlope(BRIDGE_CENTER_X)) < 1e-9);
+
+  // Arch peak safely above stream water surface (y = 0.02)
+  const peakY = getRoadDeckY(BRIDGE_CENTER_X);
+  assert.ok(Math.abs(peakY - (ROAD_BASE_Y + BRIDGE_ARCH_HEIGHT)) < 1e-9);
+  assert.ok(peakY > 0.5);
+
+  // Positive slope climbing east on west half, negative slope descending on east half
+  assert.ok(getRoadDeckSlope(BRIDGE_CENTER_X - half * 0.5) > 0);
+  assert.ok(getRoadDeckSlope(BRIDGE_CENTER_X + half * 0.5) < 0);
+});
+
+
 

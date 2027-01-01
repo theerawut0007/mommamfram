@@ -46,7 +46,7 @@ import {
   loadNpcUncleMommamData,
 } from '../game/npcFriend';
 import { BugReport, BugStatus, DebugErrorLog, SocialPost } from '../game/phoneSocial';
-import { SaveState } from '../game/types';
+import { MaterialId, SaveState, ZoneId } from '../game/types';
 import {
   DEFAULT_ECONOMY_CONFIG,
   GlobalEconomyConfig,
@@ -104,6 +104,7 @@ export const AdminModal: React.FC<{
   economyConfig?: GlobalEconomyConfig;
   onApplyEconomyConfig?: (cfg: GlobalEconomyConfig) => void;
   onUnlockAllAreas?: () => void;
+  onToggleZone?: (zoneId: ZoneId, unlock: boolean) => void;
   onRefreshAllOrders?: () => void;
   onResetMysteryBoxQuota?: () => void;
   onForceSpawnMysteryBox?: () => void;
@@ -170,6 +171,7 @@ export const AdminModal: React.FC<{
   economyConfig,
   onApplyEconomyConfig,
   onUnlockAllAreas,
+  onToggleZone,
   onRefreshAllOrders,
   onResetMysteryBoxQuota,
   onForceSpawnMysteryBox,
@@ -1234,6 +1236,20 @@ export const AdminModal: React.FC<{
                     onUpdateBugStatus={(id, st) => onUpdateBugStatus?.(id, st)}
                     onReplyBugReport={(id, text) => onReplyBugReport?.(id, text)}
                     onUnlockAllAreas={() => onUnlockAllAreas?.()}
+                    onToggleZone={(zoneId, unlock) => onToggleZone?.(zoneId, unlock)}
+                    onGrantExpansionMaterial={
+                      onInjectItem
+                        ? (id: MaterialId, qty: number) => {
+                            const res = onInjectItem({
+                              kind: 'material',
+                              id,
+                              qty,
+                              storage: 'silo',
+                            });
+                            onToast(res.msg, res.ok ? 'gold' : 'warn');
+                          }
+                        : undefined
+                    }
                     onClearAllDebris={() => onClearAllDebris?.()}
                     onFillAllMachines={() => onFillAllMachines?.()}
                     onRefreshAllOrders={() => onRefreshAllOrders?.()}

@@ -38,6 +38,8 @@ import {
   PLACEABLES,
   PRODUCTS,
   RECIPES,
+  ROAD_Z_MAX,
+  ROAD_Z_MIN,
   SPECIAL_ZONES,
   ZONES,
 } from './data';
@@ -61,6 +63,7 @@ import {
   SpecialZoneId,
   StorageType,
   TruckQueueState,
+  ZoneDef,
   ZoneId,
 } from './types';
 
@@ -587,7 +590,12 @@ export function getFootprint(kind: PlaceableKind, rotation: number): { w: number
   return { w, d };
 }
 
+export function isRoadTile(z: number): boolean {
+  return z >= ROAD_Z_MIN && z <= ROAD_Z_MAX;
+}
+
 export function getZoneAt(x: number, z: number): ZoneId | null {
+  if (isRoadTile(z)) return null;
   for (const zone of ZONES) {
     if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) {
       return zone.id;
@@ -597,8 +605,101 @@ export function getZoneAt(x: number, z: number): ZoneId | null {
 }
 
 export function isTileUnlocked(x: number, z: number, unlockedZones: ZoneId[]): boolean {
+  if (isRoadTile(z)) return false;
   const zoneId = getZoneAt(x, z);
   return zoneId !== null && unlockedZones.includes(zoneId);
+}
+
+export function areZonesAdjacent(a: ZoneDef, b: ZoneDef): boolean {
+  const overlapX = a.minX <= b.maxX && a.maxX >= b.minX;
+  const overlapZ = a.minZ <= b.maxZ && a.maxZ >= b.minZ;
+  const touchX = a.maxX + 1 === b.minX || b.maxX + 1 === a.minX;
+  const touchZ = a.maxZ + 1 === b.minZ || b.maxZ + 1 === a.minZ;
+  return (touchX && overlapZ) || (touchZ && overlapX);
+}
+
+export function hasUnlockedMainRoadsideZone(state: Pick<SaveState, 'unlockedZones'>): boolean {
+  return ZONES.some(
+    (z) => (z.side ?? 'main') === 'main' && z.isRoadside && state.unlockedZones.includes(z.id)
+  );
+}
+
+export interface ZoneEligibilityResult {
+  eligible: boolean;
+  reason?: 'not_found' | 'already_unlocked' | 'level_locked' | 'need_main_roadside' | 'not_adjacent';
+  message?: string;
+  messageEn?: string;
+}
+
+export function checkZoneUnlockEligibility(
+  state: Pick<SaveState, 'level' | 'unlockedZones' | 'economyConfig'>,
+  zoneId: ZoneId
+): ZoneEligibilityResult {
+  const def = ZONES.find((z) => z.id === zoneId);
+  if (!def) {
+    return { eligible: false, reason: 'not_found', message: 'ไม่พบโซนพื้นที่นี้', messageEn: 'Zone not found' };
+  }
+  if (state.unlockedZones.includes(zoneId)) {
+    return { eligible: false, reason: 'already_unlocked', message: 'ปลดล็อกพื้นที่นี้แล้ว', messageEn: 'Zone already unlocked' };
+  }
+  if (state.economyConfig?.unlockAllAreasOverride) {
+    return { eligible: true };
+  }
+
+  const side = def.side ?? 'main';
+  if (side === 'across_road') {
+    const mainRoadOk = hasUnlockedMainRoadsideZone(state) || state.level >= 22;
+    if (!mainRoadOk) {
+      return {
+        eligible: false,
+        reason: 'need_main_roadside',
+        message: 'ต้องปลดล็อกพื้นที่ติดถนนฝั่งฟาร์มหลักก่อน (หรือถึงเลเวล 22)',
+        messageEn: 'Unlock a roadside zone on the main farm first (or reach Level 22)',
+      };
+    }
+    const adjacentUnlockedAcross = ZONES.some(
+      (z) =>
+        z.id !== def.id &&
+        z.side === 'across_road' &&
+        state.unlockedZones.includes(z.id) &&
+        areZonesAdjacent(def, z)
+    );
+    if (!def.isRoadside && !adjacentUnlockedAcross) {
+      return {
+        eligible: false,
+        reason: 'not_adjacent',
+        message: 'ต้องปลดล็อกพื้นที่อีกฝั่งของถนนที่ติดกันก่อน',
+        messageEn: 'Unlock an adjacent across-the-road zone first',
+      };
+    }
+  } else {
+    const adjacentUnlockedMain = ZONES.some(
+      (z) =>
+        z.id !== def.id &&
+        (z.side ?? 'main') === 'main' &&
+        state.unlockedZones.includes(z.id) &&
+        areZonesAdjacent(def, z)
+    );
+    if (!adjacentUnlockedMain) {
+      return {
+        eligible: false,
+        reason: 'not_adjacent',
+        message: 'ต้องปลดล็อกพื้นที่ที่ติดกันก่อน',
+        messageEn: 'Unlock an adjacent zone first',
+      };
+    }
+  }
+
+  if (state.level < def.unlockLevel) {
+    return {
+      eligible: false,
+      reason: 'level_locked',
+      message: `ต้องถึงเลเวล ${def.unlockLevel} เพื่อปลดล็อก ${def.name}`,
+      messageEn: `Requires Level ${def.unlockLevel}`,
+    };
+  }
+
+  return { eligible: true };
 }
 
 export function canPlaceItem(
@@ -613,9 +714,10 @@ export function canPlaceItem(
   const { w, d } = getFootprint(kind, rotation);
   if (x < 0 || z < 0 || x + w > GRID_W || z + d > GRID_H) return false;
 
-  // All covered tiles must be unlocked
+  // All covered tiles must be non-road and unlocked
   for (let dx = 0; dx < w; dx++) {
     for (let dz = 0; dz < d; dz++) {
+      if (isRoadTile(z + dz)) return false;
       if (!isTileUnlocked(x + dx, z + dz, state.unlockedZones)) {
         return false;
       }
@@ -1993,16 +2095,56 @@ export function isSpecialZoneUnlocked(state: SaveState, zoneId: SpecialZoneId): 
   return state.level >= def.unlockLevel;
 }
 
+function grantHiddenZoneDecor(state: SaveState, def: ZoneDef): PlaceableKind | null {
+  if (!def.hiddenDecor) return null;
+  const { kind, relX, relZ, rotation = 0 } = def.hiddenDecor;
+  const id = `hidden_decor_${def.id}`;
+  if (state.items.some((i) => i.id === id)) return null;
+  const gx = Math.max(def.minX, Math.min(def.maxX, def.minX + relX));
+  const gz = Math.max(def.minZ, Math.min(def.maxZ, def.minZ + relZ));
+  const fp = getFootprint(kind, rotation);
+  const clampedX = Math.max(def.minX, Math.min(def.maxX - fp.w + 1, gx));
+  const clampedZ = Math.max(def.minZ, Math.min(def.maxZ - fp.d + 1, gz));
+  const overlaps = state.items.some((other) => {
+    const ofp = getFootprint(other.kind, other.rotation);
+    return (
+      clampedX < other.x + ofp.w &&
+      clampedX + fp.w > other.x &&
+      clampedZ < other.z + ofp.d &&
+      clampedZ + fp.d > other.z
+    );
+  });
+  if (overlaps) {
+    state.storedDecor[kind] = (state.storedDecor[kind] || 0) + 1;
+    return kind;
+  }
+  state.items.push({ id, kind, x: clampedX, z: clampedZ, rotation });
+  return kind;
+}
+
 export function unlockZoneWithMaterials(
   state: SaveState,
   zoneId: ZoneId,
   useDiamondsForMissing = false
-): { ok: boolean; diamondsSpent?: number; reason?: string } {
+): {
+  ok: boolean;
+  diamondsSpent?: number;
+  coinsSpent?: number;
+  expEarned?: number;
+  unlockedDecorKind?: PlaceableKind | null;
+  leveledUp?: boolean;
+  levelUpInfo?: LevelUpInfo;
+  reason?: string;
+} {
   const def = ZONES.find((z) => z.id === zoneId);
   if (!def) return { ok: false, reason: 'not_found' };
-  if (state.unlockedZones.includes(zoneId)) return { ok: false, reason: 'already_unlocked' };
-  if (!state.economyConfig?.unlockAllAreasOverride && state.level < def.unlockLevel) {
-    return { ok: false, reason: 'level_locked' };
+  const elig = checkZoneUnlockEligibility(state, zoneId);
+  if (!elig.eligible) {
+    return { ok: false, reason: elig.reason };
+  }
+  const coinCost = Math.max(0, Math.round(def.cost || 0));
+  if (!state.economyConfig?.unlockAllAreasOverride && state.coins < coinCost) {
+    return { ok: false, reason: 'no_coins' };
   }
   const rawReqs = def.materials || {};
   const discountPct = Math.max(0, Math.min(80, state.economyConfig?.landDiscountPct ?? 0));
@@ -2018,6 +2160,9 @@ export function unlockZoneWithMaterials(
     if ((state.diamonds || 0) < missingCost) return { ok: false, reason: 'no_diamonds' };
     state.diamonds -= missingCost;
   }
+  if (!state.economyConfig?.unlockAllAreasOverride && coinCost > 0) {
+    state.coins -= coinCost;
+  }
   for (const [mid, need] of Object.entries(reqs)) {
     if (!need) continue;
     const have = state.materials[mid as MaterialId] || 0;
@@ -2027,11 +2172,39 @@ export function unlockZoneWithMaterials(
     else state.materials[mid as MaterialId] = next;
   }
   state.unlockedZones.push(zoneId);
-  return { ok: true, diamondsSpent: missingCost };
+  const unlockedDecorKind = grantHiddenZoneDecor(state, def);
+  const expGain = Math.max(0, Math.round(def.expReward || 0));
+  const lvl = expGain > 0 ? addExp(state, expGain) : { leveledUp: false, levelUpInfo: undefined };
+  return {
+    ok: true,
+    diamondsSpent: missingCost,
+    coinsSpent: state.economyConfig?.unlockAllAreasOverride ? 0 : coinCost,
+    expEarned: expGain > 0 ? Math.round(expGain * getEffectiveEconomyConfig(state).expMultiplier) : 0,
+    unlockedDecorKind,
+    leveledUp: lvl.leveledUp,
+    levelUpInfo: lvl.levelUpInfo,
+  };
+}
+
+export function toggleZoneForAdmin(state: SaveState, zoneId: ZoneId, unlock: boolean): void {
+  if (zoneId === 'starter') return;
+  const def = ZONES.find((z) => z.id === zoneId);
+  if (!def) return;
+  if (unlock) {
+    if (!state.unlockedZones.includes(zoneId)) {
+      state.unlockedZones.push(zoneId);
+    }
+    grantHiddenZoneDecor(state, def);
+  } else {
+    state.unlockedZones = state.unlockedZones.filter((z) => z !== zoneId);
+  }
 }
 
 export function unlockAllAreasForAdmin(state: SaveState): void {
   state.unlockedZones = ZONES.map((z) => z.id);
+  for (const def of ZONES) {
+    grantHiddenZoneDecor(state, def);
+  }
   state.unlockedSpecialZones = SPECIAL_ZONES.map((z) => z.id);
 }
 
@@ -2539,11 +2712,16 @@ function rollMysteryBoxReward(state: SaveState): {
     addMaterial(state, materialId, 1, true);
     rarity = 'common';
   } else if (roll < c4) {
-    // Land expansion materials
-    const expandPool: MaterialId[] = ['land_deed', 'mallet', 'marker_stake'];
-    materialId = expandPool[Math.floor(Math.random() * expandPool.length)];
+    // Land expansion materials (plus rare golden Expansion Permit scroll)
+    if (Math.random() < 0.22) {
+      materialId = 'expansion_permit';
+      rarity = 'epic';
+    } else {
+      const expandPool: MaterialId[] = ['land_deed', 'mallet', 'marker_stake'];
+      materialId = expandPool[Math.floor(Math.random() * expandPool.length)];
+      rarity = 'rare';
+    }
     addMaterial(state, materialId, 1, true);
-    rarity = 'rare';
   } else {
     // Coins reward scaled by level & global economy multiplier
     coins = Math.round((85 + state.level * 22) * getEffectiveEconomyConfig(state).coinMultiplier);

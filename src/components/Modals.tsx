@@ -41,6 +41,7 @@ import {
   BARN_SILO_UPGRADE_MATERIALS,
   canFulfillOrder,
   canUpgradeStorageWithParts,
+  checkZoneUnlockEligibility,
   ensureTruckQueue,
   getDiscardSkipDiamondCost,
   getEffectiveRecipeDuration,
@@ -278,86 +279,129 @@ export const ShopModal: React.FC<{
       </div>
 
       {tab === 'zones' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {ZONES.filter((z) => z.id !== 'starter').map((z) => {
-            const unlocked = state.unlockedZones.includes(z.id);
-            const lvlOk = state.level >= z.unlockLevel;
-            const mats = z.materials || {};
-            const hasAllMats = Object.entries(mats).every(
-              ([mid, need]) => (state.materials[mid as MaterialId] || 0) >= (need || 0)
-            );
-            const missingDia = getMissingMaterialsDiamondCost(state, mats).missingCost;
-            const canBuy = !unlocked && lvlOk && (hasAllMats || state.diamonds >= missingDia);
+        <div className="space-y-4">
+          {(['main', 'across_road'] as const).map((side) => {
+            const list = ZONES.filter((z) => z.id !== 'starter' && (z.side ?? 'main') === side);
+            if (list.length === 0) return null;
             return (
-              <div
-                key={z.id}
-                className="p-3 rounded-xl bg-[#fff8ea] border-2 border-[#c8a372] flex flex-col gap-2"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-bold text-sm text-[#3d2614]">{z.name}</div>
-                    <div className="text-[11px] text-[#755032]">
-                      LV.{z.unlockLevel} · {z.maxX - z.minX + 1}×{z.maxZ - z.minZ + 1} ช่อง
-                    </div>
-                  </div>
-                  {unlocked ? (
-                    <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-[#d9f5c9] text-[#2c6619] border border-[#6ca853]">
-                      เปิดแล้ว
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={!lvlOk || !canBuy}
-                      onClick={() => {
-                        onUnlockZone(z.id);
-                        onClose();
-                      }}
-                      className={`${
-                        !hasAllMats && lvlOk
-                          ? 'bg-[#2ba4e0] border-2 border-[#134c6e] text-white'
-                          : 'green-btn text-white'
-                      } px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-45 shrink-0`}
-                    >
-                      {!lvlOk ? (
-                        <>
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>LV.{z.unlockLevel}</span>
-                        </>
-                      ) : hasAllMats ? (
-                        <span>ปลดล็อก</span>
-                      ) : (
-                        <>
-                          <DiamondIcon className="w-3.5 h-3.5" />
-                          <span className="tabular-nums">{missingDia}</span>
-                        </>
-                      )}
-                    </button>
-                  )}
+              <div key={side} className="space-y-2">
+                <div className="text-xs font-bold text-[#5c391b] px-1 flex items-center justify-between">
+                  <span>
+                    {side === 'main' ? '🌾 โซนฝั่งฟาร์มหลัก' : '🛣️ โซนอีกฝั่งของถนน (Across the Road)'}
+                  </span>
+                  <span className="text-[10px] opacity-80">
+                    {list.filter((z) => state.unlockedZones.includes(z.id)).length}/{list.length} ปลดล็อกแล้ว
+                  </span>
                 </div>
-                {!unlocked && Object.keys(mats).length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {(Object.entries(mats) as Array<[MaterialId, number]>).map(([mid, need]) => {
-                      const have = state.materials[mid] || 0;
-                      const ok = have >= need;
-                      return (
-                        <span
-                          key={mid}
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold tabular-nums ${
-                            ok
-                              ? 'bg-[#e3f7d8] border-[#6ba651] text-[#265414]'
-                              : 'bg-[#ffe8e6] border-[#d97e79] text-[#7a211d]'
-                          }`}
-                        >
-                          <MaterialIcon id={mid} className="w-3.5 h-3.5" />
-                          <span>{MATERIALS[mid]?.name}</span>
-                          <span>
-                            {have}/{need}
-                          </span>
-                        </span>
-                      );
-                    })}
-                  </div>
-                ) : null}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {list.map((z) => {
+                    const unlocked = state.unlockedZones.includes(z.id);
+                    const elig = checkZoneUnlockEligibility(state, z.id);
+                    const mats = z.materials || {};
+                    const hasAllMats = Object.entries(mats).every(
+                      ([mid, need]) => (state.materials[mid as MaterialId] || 0) >= (need || 0)
+                    );
+                    const missingDia = getMissingMaterialsDiamondCost(state, mats).missingCost;
+                    const coinsOk = state.coins >= (z.cost || 0) || Boolean(state.economyConfig?.unlockAllAreasOverride);
+                    const canBuy = !unlocked && elig.eligible && coinsOk && (hasAllMats || state.diamonds >= missingDia);
+                    const decorName = z.hiddenDecor ? PLACEABLES[z.hiddenDecor.kind]?.name : null;
+                    return (
+                      <div
+                        key={z.id}
+                        className={`p-3 rounded-xl border-2 flex flex-col gap-2 ${
+                          z.requiresPermit
+                            ? 'bg-[#fffbeb] border-[#d97706]'
+                            : 'bg-[#fff8ea] border-[#c8a372]'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-sm text-[#3d2614] flex items-center gap-1 flex-wrap">
+                              <span>{z.name}</span>
+                              {z.requiresPermit ? (
+                                <span className="text-[9px] px-1.5 py-[1px] rounded bg-[#fef3c7] border border-[#d97706] text-[#92400e]">
+                                  Permit
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="text-[11px] text-[#755032]">
+                              LV.{z.unlockLevel} · {z.maxX - z.minX + 1}×{z.maxZ - z.minZ + 1} ช่อง
+                              {z.cost > 0 ? ` · ${z.cost.toLocaleString()} เหรียญ` : ''}
+                              {z.expReward ? ` · +${z.expReward} EXP` : ''}
+                            </div>
+                            {decorName ? (
+                              <div className="text-[10px] font-bold text-[#b45309] mt-0.5">
+                                ★ ของตกแต่งพิเศษ: {decorName}
+                              </div>
+                            ) : null}
+                            {!unlocked && !elig.eligible && elig.message ? (
+                              <div className="text-[10px] font-semibold text-[#b91c1c] mt-0.5">
+                                {elig.message}
+                              </div>
+                            ) : null}
+                          </div>
+                          {unlocked ? (
+                            <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-[#d9f5c9] text-[#2c6619] border border-[#6ca853] shrink-0">
+                              เปิดแล้ว
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!elig.eligible || !canBuy}
+                              onClick={() => {
+                                onUnlockZone(z.id);
+                                onClose();
+                              }}
+                              className={`${
+                                !hasAllMats && elig.eligible
+                                  ? 'bg-[#2ba4e0] border-2 border-[#134c6e] text-white'
+                                  : 'green-btn text-white'
+                              } px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-45 shrink-0`}
+                            >
+                              {!elig.eligible ? (
+                                <>
+                                  <Lock className="w-3.5 h-3.5" />
+                                  <span>{elig.reason === 'level_locked' ? `LV.${z.unlockLevel}` : 'ล็อก'}</span>
+                                </>
+                              ) : hasAllMats ? (
+                                <span>ปลดล็อก</span>
+                              ) : (
+                                <>
+                                  <DiamondIcon className="w-3.5 h-3.5" />
+                                  <span className="tabular-nums">{missingDia}</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                        {!unlocked && Object.keys(mats).length > 0 ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {(Object.entries(mats) as Array<[MaterialId, number]>).map(([mid, need]) => {
+                              const have = state.materials[mid] || 0;
+                              const ok = have >= need;
+                              return (
+                                <span
+                                  key={mid}
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold tabular-nums ${
+                                    ok
+                                      ? 'bg-[#e3f7d8] border-[#6ba651] text-[#265414]'
+                                      : 'bg-[#ffe8e6] border-[#d97e79] text-[#7a211d]'
+                                  }`}
+                                >
+                                  <MaterialIcon id={mid} className="w-3.5 h-3.5" />
+                                  <span>{MATERIALS[mid]?.name}</span>
+                                  <span>
+                                    {have}/{need}
+                                  </span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             );
           })}

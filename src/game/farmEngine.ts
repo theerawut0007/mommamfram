@@ -40,23 +40,39 @@ import {
   saveGraphicsSettings,
 } from './graphics';
 import {
+  BRIDGE_ARCH_HEIGHT,
+  BRIDGE_CENTER_X,
+  BRIDGE_SPAN_LEN,
   CROPS,
   FERTILIZERS,
   GRID_H,
+  GRID_H_MAIN,
   GRID_W,
+  GRID_W_BASE,
   MATERIALS,
   ORE_IDS,
   PLACEABLES,
   PRODUCTS,
+  ROAD_BASE_Y,
+  ROAD_WORLD_WIDTH,
+  ROAD_Z_MAX,
+  ROAD_Z_MIN,
+  STREAM_CENTER_X,
+  STREAM_CENTER_Z,
+  STREAM_ROT_Y,
+  STREAM_WIDTH,
   TILE_SIZE,
   ZONES,
   createInitialSaveState,
   createStarterNpcVisitor,
+  getRoadDeckSlope,
+  getRoadDeckY,
 } from './data';
 import { NPC_LUNG_ID, saveNpcUncleMommamData } from './npcFriend';
 import {
   FarmMaterials,
   buildBankKiosk,
+  buildBush,
   buildButterfly,
   buildCropMesh,
   buildFishingDock,
@@ -69,7 +85,9 @@ import {
   buildPickupTruck,
   buildPlaceableModel,
   buildPondFish,
+  buildRoadBridge,
   buildRoadsideStand,
+  buildRock,
   buildScytheMesh,
   buildSkyBird,
   buildTownStation,
@@ -92,6 +110,7 @@ import {
   buyFertilizer,
   canPlaceItem,
   checkUncleAutoBuyRoadside,
+  checkZoneUnlockEligibility,
   claimAchievement,
   claimDailyQuest,
   clearObstacle,
@@ -146,6 +165,7 @@ import {
   startProduction,
   syncMysteryBoxQuota,
   syncTruckQueueStatus,
+  toggleZoneForAdmin,
   unlockAllAreasForAdmin,
   unlockMachineSlot,
   unlockZoneWithMaterials,
@@ -292,8 +312,8 @@ const _raycaster = new THREE.Raycaster();
 const _pointer = new THREE.Vector2();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-const FARM_ORIGIN_X = -(GRID_W * TILE_SIZE) / 2;
-const FARM_ORIGIN_Z = -(GRID_H * TILE_SIZE) / 2;
+const FARM_ORIGIN_X = -(GRID_W_BASE * TILE_SIZE) / 2;
+const FARM_ORIGIN_Z = -(GRID_H_MAIN * TILE_SIZE) / 2;
 
 export function gridToWorldCenter(x: number, z: number, w = 1, d = 1): { wx: number; wz: number } {
   return {
@@ -472,6 +492,7 @@ export class FarmEngine {
   private mineMesh!: THREE.Group;
   private fishingDockMesh!: THREE.Group;
   private townStationMesh!: THREE.Group;
+  private roadBridgeMesh!: THREE.Group;
   private mysteryBoxMesh: THREE.Group | null = null;
   private mysteryBoxSparkleTimer = 0;
   private mysteryBoxLastDayKey = '';
@@ -837,7 +858,7 @@ export class FarmEngine {
     this.controls.minPolarAngle = 0.42;
     this.controls.maxPolarAngle = 1.24;
     this.controls.minDistance = 10;
-    this.controls.maxDistance = aspect < 1 ? 58 : 48;
+    this.controls.maxDistance = aspect < 1 ? 92 : 80;
     this.controls.target.set(0, 0.6, 3.2);
     this.controls.screenSpacePanning = false;
     this.controls.addEventListener('start', () => {
@@ -920,7 +941,17 @@ export class FarmEngine {
 
   private buildEnvironment() {
     // Extended meadow ground (never a floating square box!) — 4K-tier dual-scale PBR grass
-    const meadowGeo = new THREE.PlaneGeometry(180, 180);
+    const meadowGeo = new THREE.CircleGeometry(158, 64);
+    const meadowUv = meadowGeo.attributes.uv as THREE.BufferAttribute;
+    const meadowUvScale = 316 / 180;
+    for (let i = 0; i < meadowUv.count; i++) {
+      meadowUv.setXY(
+        i,
+        (meadowUv.getX(i) - 0.5) * meadowUvScale + 0.5,
+        (meadowUv.getY(i) - 0.5) * meadowUvScale + 0.5
+      );
+    }
+    meadowUv.needsUpdate = true;
     this.meadowMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.grass.map,
@@ -939,13 +970,14 @@ export class FarmEngine {
     });
     const meadow = new THREE.Mesh(meadowGeo, this.meadowMat);
     meadow.rotation.x = -Math.PI / 2;
-    meadow.position.y = -0.02;
+    meadow.position.y = -0.04;
     meadow.receiveShadow = true;
     this.scene.add(meadow);
 
-    // Playable farm floor plateau with FULL matching 4K-tier PBR grass (previously covered by flat color!)
-    const farmW = GRID_W * TILE_SIZE;
-    const farmD = GRID_H * TILE_SIZE;
+    // Playable farm floor plateaus split symmetrically on both sides of the road (NO grass under the road!)
+    const mainD = GRID_H_MAIN * TILE_SIZE;
+    const southD = (GRID_H - (ROAD_Z_MAX + 1)) * TILE_SIZE;
+    const fullW = GRID_W * TILE_SIZE;
     this.rimBorderMat = new THREE.MeshStandardMaterial({
       color: 0xf4ffe6,
       map: this.textures.grass.map,
@@ -956,32 +988,42 @@ export class FarmEngine {
       aoMap: this.textures.grass.aoMap,
       aoMapIntensity: 0.72,
       metalness: 0,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
     });
     this.rimBorderShader = applyGrassGroundShader(this.rimBorderMat, {
       macroStrength: 0.16,
       microDetail: 0.42,
       tileScale: 0.1,
     });
-    const rimW = farmW + 0.5;
-    const rimD = farmD + 0.5;
-    const rimBorderGeo = new THREE.PlaneGeometry(rimW, rimD);
-    const rimUv = rimBorderGeo.attributes.uv as THREE.BufferAttribute;
-    for (let i = 0; i < rimUv.count; i++) {
-      const u = (rimUv.getX(i) - 0.5) * (rimW / 180) + 0.5;
-      const v = (rimUv.getY(i) - 0.5) * (rimD / 180) + 0.5;
-      rimUv.setXY(i, u, v);
-    }
-    rimUv.needsUpdate = true;
-    const rimBorder = new THREE.Mesh(rimBorderGeo, this.rimBorderMat);
-    rimBorder.rotation.x = -Math.PI / 2;
-    rimBorder.position.y = 0.0;
-    rimBorder.receiveShadow = true;
-    this.scene.add(rimBorder);
+    const addGrassPatch = (w: number, d: number, cx: number, cz: number) => {
+      const geo = new THREE.PlaneGeometry(w, d);
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setXY(
+          i,
+          (uv.getX(i) - 0.5) * (w / 180) + 0.5,
+          (uv.getY(i) - 0.5) * (d / 180) + 0.5
+        );
+      }
+      uv.needsUpdate = true;
+      const m = new THREE.Mesh(geo, this.rimBorderMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(cx, 0.0, cz);
+      m.receiveShadow = true;
+      this.scene.add(m);
+    };
+    // Exact symmetrical Main Farm plateau (x=0..31, z=0..19 → 32×20)
+    addGrassPatch(fullW + 0.35, mainD + 0.18, FARM_ORIGIN_X + fullW / 2, FARM_ORIGIN_Z + mainD / 2);
+    // Exact symmetrical Across-the-Road plateau (x=0..31, z=22..41 → 32×20)
+    addGrassPatch(
+      fullW + 0.35,
+      southD + 0.18,
+      FARM_ORIGIN_X + fullW / 2,
+      FARM_ORIGIN_Z + (ROAD_Z_MAX + 1) * TILE_SIZE + southD / 2
+    );
 
-    // Dirt road right outside the front fence line — full PBR rutted country road
-    const roadZ = FARM_ORIGIN_Z + GRID_H * TILE_SIZE + 1.55;
+    // Elevated Dirt road mathematically centered between Main Farm (z 0..19 → 14.0) and Across-the-Road (z 22..41 → 16.8)
+    // Split cleanly around the 3D arched bridge spanning the west stream so road never clips through water.
+    const roadZ = FARM_ORIGIN_Z + mainD + TILE_SIZE;
     this.roadMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: this.textures.dirtRoad.map,
@@ -992,12 +1034,69 @@ export class FarmEngine {
       aoMap: this.textures.dirtRoad.aoMap,
       aoMapIntensity: 0.72,
       metalness: 0,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(150, 2.55), this.roadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.position.set(0, 0.025, roadZ);
-    road.receiveShadow = true;
-    this.scene.add(road);
+    const roadW = ROAD_WORLD_WIDTH;
+    const bridgeWestEdge = BRIDGE_CENTER_X - BRIDGE_SPAN_LEN / 2;
+    const bridgeEastEdge = BRIDGE_CENTER_X + BRIDGE_SPAN_LEN / 2;
+    const roadSegments: Array<[number, number]> = [
+      [-94, bridgeWestEdge + 0.08],
+      [bridgeEastEdge - 0.08, 120],
+    ];
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0xc8bca6, roughness: 0.88 });
+    roadSegments.forEach(([x0, x1]) => {
+      const segLen = x1 - x0;
+      const segCx = (x0 + x1) / 2;
+      const roadGeo = new THREE.PlaneGeometry(segLen, roadW);
+      const uv = roadGeo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setX(i, (uv.getX(i) * segLen) / 210);
+      }
+      uv.needsUpdate = true;
+      const road = new THREE.Mesh(roadGeo, this.roadMat);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(segCx, ROAD_BASE_Y, roadZ);
+      road.receiveShadow = true;
+      this.scene.add(road);
+
+      // Stone road curbs flush along north & south edges meeting the bridge abutments cleanly
+      const curbGeo = new THREE.BoxGeometry(segLen, 0.075, 0.18);
+      [-1, 1].forEach((side) => {
+        const curb = new THREE.Mesh(curbGeo, curbMat);
+        curb.position.set(segCx, 0.045, roadZ + side * (roadW / 2 + 0.07));
+        curb.receiveShadow = true;
+        this.scene.add(curb);
+      });
+    });
+
+    // Detailed Low-Poly 3D Arched Wooden & Stone Bridge spanning the west stream channel
+    this.roadBridgeMesh = buildRoadBridge(
+      this.mats,
+      BRIDGE_SPAN_LEN,
+      roadW,
+      ROAD_BASE_Y,
+      BRIDGE_ARCH_HEIGHT
+    );
+    this.roadBridgeMesh.position.set(BRIDGE_CENTER_X, 0, roadZ);
+    this.scene.add(this.roadBridgeMesh);
+
+    // Cobblestone crosswalk connecting the Main Farm driveway arch across the elevated road
+    const crosswalkX = gridToWorldCenter(8, 15, 2, 1).wx;
+    const crossMat = new THREE.MeshStandardMaterial({
+      color: 0xded3be,
+      roughness: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+    for (let si = 0; si < 4; si++) {
+      const stone = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.03, 0.34), crossMat);
+      stone.position.set(crosswalkX, 0.075, roadZ - 0.85 + si * 0.56);
+      stone.receiveShadow = true;
+      this.scene.add(stone);
+    }
 
     // Small connecting gravel driveway from wooden arch to road — full PBR river gravel
     const archCenter = gridToWorldCenter(8, 15, 2, 1);
@@ -1011,10 +1110,13 @@ export class FarmEngine {
       aoMap: this.textures.gravel.aoMap,
       aoMapIntensity: 0.68,
       metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     const driveway = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 7.6), this.drivewayMat);
     driveway.rotation.x = -Math.PI / 2;
-    driveway.position.set(archCenter.wx, 0.016, roadZ - 3.6);
+    driveway.position.set(archCenter.wx, 0.045, roadZ - 3.6);
     driveway.receiveShadow = true;
     this.scene.add(driveway);
 
@@ -1036,9 +1138,9 @@ export class FarmEngine {
     this.orderBoardMesh.userData.special = 'order_board';
     this.scene.add(this.orderBoardMesh);
 
-    // 3D Pickup Truck parked along the dirt road
+    // 3D Pickup Truck parked along the elevated dirt road
     this.truckGroup = buildPickupTruck(this.mats);
-    this.truckGroup.position.set(5.2, 0.02, roadZ - 0.15);
+    this.truckGroup.position.set(5.2, 0.065, roadZ - 0.15);
     this.truckGroup.userData.special = 'order_board';
     this.scene.add(this.truckGroup);
 
@@ -1054,24 +1156,29 @@ export class FarmEngine {
     this.fishingDockMesh.rotation.y = -Math.PI / 2;
     this.scene.add(this.fishingDockMesh);
 
-    // Level 34: The Town Station (north of main road, clear of delivery truck lane)
+    // Level 34: The Town Station (positioned cleanly east of the symmetrical 32×20 Main Farm boundary)
     this.townStationMesh = buildTownStation(this.mats);
-    this.townStationMesh.position.set(16.2, 0, roadZ - 4.0);
+    this.townStationMesh.position.set(35.4, 0, roadZ - 4.0);
     this.scene.add(this.townStationMesh);
 
     // Red Mystery Box (spawns only when daily quota > 0 and on a verified safe walkable spot)
     this.ensureMysteryBoxSpawned();
 
-    // Collect warm glow halo sprites across landmarks for evening/night ramp
-    [this.roadsideMesh, this.bankKioskMesh, this.mineMesh, this.fishingDockMesh, this.townStationMesh].forEach(
-      (grp) => {
-        grp?.traverse((obj) => {
-          if (obj.userData.isGlowSprite && (obj as THREE.Sprite).isSprite) {
-            this.landmarkGlowSprites.push(obj as THREE.Sprite);
-          }
-        });
-      }
-    );
+    // Collect warm glow halo sprites across landmarks (and road bridge corner lanterns) for evening/night ramp
+    [
+      this.roadsideMesh,
+      this.bankKioskMesh,
+      this.mineMesh,
+      this.fishingDockMesh,
+      this.townStationMesh,
+      this.roadBridgeMesh,
+    ].forEach((grp) => {
+      grp?.traverse((obj) => {
+        if (obj.userData.isGlowSprite && (obj as THREE.Sprite).isSprite) {
+          this.landmarkGlowSprites.push(obj as THREE.Sprite);
+        }
+      });
+    });
 
     // Cozy pond on the distant west flank + curving brook/stream
     const pondGroup = new THREE.Group();
@@ -1242,15 +1349,20 @@ export class FarmEngine {
     });
     this.scene.add(pondGroup);
 
-    // Subtle meandering brook flowing south-west out of the pond
-    const stream = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.1, 28), this.mats.water);
-    stream.position.set(-25.8, 0.025, 11.5);
-    stream.rotation.y = -0.28;
+    // Subtle meandering brook flowing south-west out of the pond directly underneath the 3D arched road bridge
+    // Water surface sits cleanly at y = +0.02 (above meadow -0.04, safely below road 0.06 & bridge arch peak 0.62).
+    const streamLen = 62;
+    const streamShift = (streamLen - 28) / 2;
+    const streamCenterX = STREAM_CENTER_X + streamShift * Math.sin(STREAM_ROT_Y);
+    const streamCenterZ = STREAM_CENTER_Z + streamShift * Math.cos(STREAM_ROT_Y);
+    const stream = new THREE.Mesh(new THREE.BoxGeometry(STREAM_WIDTH, 0.1, streamLen), this.mats.water);
+    stream.position.set(streamCenterX, -0.03, streamCenterZ);
+    stream.rotation.y = STREAM_ROT_Y;
     this.scene.add(stream);
 
     // 3D Expressive NPC Visitor walking along the front entrance
     this.npcMesh = buildNpcVisitor(this.mats);
-    this.npcMesh.position.set(-1.3, 0, roadZ - 1.35);
+    this.npcMesh.position.set(-1.3, 0, roadZ - 1.15);
     this.npcMesh.rotation.y = 0.28;
     this.npcMesh.userData.special = 'npc_visitor';
     this.npcMesh.visible = !!this.state.npcVisitor;
@@ -1293,12 +1405,13 @@ export class FarmEngine {
       this.skyBirds.push({ mesh: bird, phase: i * 1.8, speed: 3.4 + (i % 2) * 0.9, alt: 14.5 + (i % 3) * 1.6 });
     }
 
-    // Rolling distant hills for horizon depth with PBR grass shading
+    // Distant low rolling hills (>60% smaller than old mountains) pushed far beyond
+    // the playable & across-the-road grid boundaries; zero hills on the south camera side.
     this.hillMat1 = new THREE.MeshStandardMaterial({
       color: 0x8ad158,
       map: this.textures.foliage.map,
       normalMap: this.textures.grass.normalMap,
-      normalScale: new THREE.Vector2(0.65, 0.65),
+      normalScale: new THREE.Vector2(0.55, 0.55),
       roughnessMap: this.textures.grass.roughnessMap,
       roughness: 1.0,
     });
@@ -1306,74 +1419,210 @@ export class FarmEngine {
       color: 0x67b048,
       map: this.textures.foliage.map,
       normalMap: this.textures.grass.normalMap,
-      normalScale: new THREE.Vector2(0.7, 0.7),
+      normalScale: new THREE.Vector2(0.6, 0.6),
       roughnessMap: this.textures.grass.roughnessMap,
       roughness: 1.0,
     });
     const hillDefs = [
-      [-38, -32, 18, 6.5, this.hillMat1],
-      [-8, -42, 24, 8.2, this.hillMat2],
-      [28, -36, 20, 7.0, this.hillMat1],
-      [44, -6, 18, 5.5, this.hillMat2],
-      [-44, 12, 16, 5.0, this.hillMat1],
-      [38, 28, 17, 4.8, this.hillMat1],
-      [-28, 36, 20, 5.2, this.hillMat2],
+      [-56, -58, 19, 2.4, this.hillMat1],
+      [-14, -68, 22, 2.7, this.hillMat2],
+      [34, -64, 20, 2.3, this.hillMat1],
+      [92, -48, 18, 2.0, this.hillMat2],
+      [98, -10, 17, 1.8, this.hillMat1],
+      [-66, -22, 18, 2.0, this.hillMat2],
+      [-68, 14, 16, 1.6, this.hillMat1],
     ] as const;
     hillDefs.forEach(([x, z, r, h, mat]) => {
       const hill = new THREE.Mesh(
         new THREE.SphereGeometry(r, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2),
         mat
       );
-      hill.scale.set(1.2, h / r, 1.0);
-      hill.position.set(x, -0.4, z);
+      hill.scale.set(1.25, h / r, 1.05);
+      hill.position.set(x, -0.35, z);
       hill.receiveShadow = true;
       this.scene.add(hill);
     });
 
-    // Ambient surrounding groves (oak & pine trees ringing outside the playable grid)
-    const ringCoords: Array<[number, number, 'oak' | 'pine', number]> = [
-      [-20, -18, 'pine', 1.3],
-      [-16, -21, 'oak', 1.2],
-      [-11, -19, 'pine', 1.15],
-      [-4, -20, 'oak', 1.35],
-      [3, -21, 'pine', 1.25],
-      [10, -20, 'oak', 1.18],
-      [17, -19, 'pine', 1.35],
-      [21, -14, 'oak', 1.25],
-      [20, -6, 'pine', 1.22],
-      [22, 3, 'oak', 1.3],
-      [19, 10, 'pine', 1.15],
-      [-20, -12, 'oak', 1.28],
-      [-18, 6, 'pine', 1.2],
-      [-21, 11, 'oak', 1.32],
-      [-14, 21, 'oak', 1.18],
-      [16, 21, 'pine', 1.24],
-    ];
-    ringCoords.forEach(([x, z, type, s]) => {
-      const t = type === 'oak' ? buildOakTree(this.mats, s) : buildPineTree(this.mats, s);
+    // Scenic low-poly forest perimeter (varied pines, rounded oaks, bushes & small rocks)
+    // kept at moderate height so the camera always keeps a clear unobstructed view of
+    // the entire farm and all across-the-road expansion zones.
+    const forestRand = (() => {
+      let seed = 42071;
+      return () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+    })();
+    const eastMaxX = FARM_ORIGIN_X + GRID_W * TILE_SIZE;
+    const southMaxZ = FARM_ORIGIN_Z + GRID_H * TILE_SIZE;
+    const isClearForestSpot = (x: number, z: number): boolean => {
+      // Keep generous clearance around both symmetrical 32×20 farm plateaus & road corridor
+      if (x > -17.2 && x < eastMaxX + 2.8 && z > -16.8 && z < southMaxZ + 2.8) return false;
+      // Dirt road & bridge corridor extending left & right
+      if (Math.abs(z - roadZ) < 3.6) return false;
+      // Mine entrance & approach
+      if (Math.hypot(x - -18.5, z - -15.0) < 5.6) return false;
+      // West koi pond & fishing dock
+      if (((x - -22.5) / 7.2) ** 2 + ((z - -2.5) / 8.8) ** 2 < 1) return false;
+      // Extended brook/stream corridor on west side
+      const sdx = x - streamCenterX;
+      const sdz = z - streamCenterZ;
+      const ca = Math.cos(STREAM_ROT_Y);
+      const sa = Math.sin(STREAM_ROT_Y);
+      const lx = sdx * ca - sdz * sa;
+      const lz = sdx * sa + sdz * ca;
+      if (Math.abs(lx) < 3.8 && Math.abs(lz) < streamLen / 2 + 2.0) return false;
+      // Town Station platform & railway (moved east of x=31)
+      if (Math.hypot(x - 35.4, z - (roadZ - 4.0)) < 5.9) return false;
+      return true;
+    };
+
+    const placedTrees: Array<{ x: number; z: number; r: number }> = [];
+    const canPlaceTree = (x: number, z: number, minGap: number): boolean => {
+      if (!isClearForestSpot(x, z)) return false;
+      for (const pt of placedTrees) {
+        if (Math.hypot(x - pt.x, z - pt.z) < pt.r + minGap) return false;
+      }
+      return true;
+    };
+    const addForestTree = (x: number, z: number, type: 'oak' | 'pine', scale: number) => {
+      const t = type === 'oak' ? buildOakTree(this.mats, scale) : buildPineTree(this.mats, scale);
       t.position.set(x, 0, z);
+      t.rotation.y = forestRand() * Math.PI * 2;
       this.scene.add(t);
       this.ambientTrees.push(t);
+      placedTrees.push({ x, z, r: 1.55 * scale });
+    };
+
+    // Curated inner frame trees hugging the outer edges (low-to-moderate scale)
+    const innerGrove: Array<[number, number, 'oak' | 'pine', number]> = [
+      // North edge behind barn/silo/orchard
+      [-21, -21, 'pine', 0.96],
+      [-15, -20.5, 'oak', 0.92],
+      [-9.5, -19.5, 'pine', 0.9],
+      [-3.5, -20.8, 'oak', 1.02],
+      [2.5, -20.2, 'pine', 0.95],
+      [8.5, -20.6, 'oak', 0.94],
+      [14.5, -19.8, 'pine', 1.0],
+      [20.5, -18.8, 'oak', 0.92],
+      [26.5, -16.5, 'pine', 0.96],
+      [32.0, -14.2, 'oak', 0.94],
+      // East woodland edge pushed past extended rightward zones (x > 33)
+      [34.5, -8.5, 'pine', 0.98],
+      [35.2, -1.5, 'oak', 0.95],
+      [34.8, 5.5, 'pine', 0.92],
+      [35.4, 21.8, 'oak', 0.88],
+      [35.2, 28.5, 'pine', 0.9],
+      // West woodland edge (framing pond & stream)
+      [-26.5, -17.5, 'pine', 1.0],
+      [-31.2, -9.0, 'oak', 0.96],
+      [-31.5, -0.5, 'pine', 0.94],
+      [-32.5, 8.5, 'oak', 0.92],
+      [-20.8, 22.5, 'oak', 0.86],
+      [-21.5, 29.0, 'pine', 0.88],
+      // South across-the-road edge — sparse & shorter so camera view stays completely open
+      [-14.5, southMaxZ + 5.2, 'oak', 0.78],
+      [31.8, southMaxZ + 5.0, 'pine', 0.82],
+    ];
+    innerGrove.forEach(([x, z, type, s]) => {
+      if (canPlaceTree(x, z, 1.35)) addForestTree(x, z, type, s);
     });
+
+    // Procedural outer forest belt replacing the oversized north/east/west mountains
+    const tryBand = (
+      count: number,
+      xMin: number,
+      xMax: number,
+      zMin: number,
+      zMax: number,
+      scaleMin: number,
+      scaleMax: number,
+      pineBias: number
+    ) => {
+      for (let i = 0; i < count; i++) {
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const x = xMin + forestRand() * (xMax - xMin);
+          const z = zMin + forestRand() * (zMax - zMin);
+          const s = scaleMin + forestRand() * (scaleMax - scaleMin);
+          if (canPlaceTree(x, z, 1.95 * s)) {
+            const type = forestRand() < pineBias ? 'pine' : 'oak';
+            addForestTree(x, z, type, s);
+            break;
+          }
+        }
+      }
+    };
+    // North forest backdrop (spanning across the extended farm width)
+    tryBand(34, -42, 54, -38, -20, 0.8, 1.12, 0.58);
+    // East forest meadow border pushed past x = 36 and Town Station
+    tryBand(22, 37, 60, -24, southMaxZ + 2, 0.78, 1.06, 0.48);
+    // West forest border behind pond & mine
+    tryBand(16, -45, -24, -28, southMaxZ + 2, 0.78, 1.08, 0.55);
+    // Distant open south corners (leaving central sightline wide open for across-the-road zones)
+    tryBand(6, -34, -17, southMaxZ + 4.5, southMaxZ + 11.5, 0.7, 0.9, 0.45);
+    tryBand(8, 34, 52, southMaxZ + 4.5, southMaxZ + 11.5, 0.7, 0.9, 0.45);
+
+    // Forest understory bushes & small mossy rocks hugging groves and south perimeter
+    const addBushOrRock = (x: number, z: number, kind: 'bush' | 'rock', scale: number) => {
+      const prop = kind === 'bush' ? buildBush(this.mats, scale) : buildRock(this.mats, scale);
+      prop.position.set(x, 0, z);
+      prop.rotation.y = forestRand() * Math.PI * 2;
+      this.scene.add(prop);
+    };
+    for (let i = 0; i < placedTrees.length; i++) {
+      const pt = placedTrees[i];
+      if (forestRand() < 0.42) {
+        const ang = forestRand() * Math.PI * 2;
+        const dist = 1.15 + forestRand() * 1.45;
+        const bx = pt.x + Math.cos(ang) * dist;
+        const bz = pt.z + Math.sin(ang) * dist;
+        if (isClearForestSpot(bx, bz)) {
+          addBushOrRock(bx, bz, 'bush', 0.8 + forestRand() * 0.45);
+        }
+      }
+      if (forestRand() < 0.24) {
+        const ang = forestRand() * Math.PI * 2;
+        const dist = 1.2 + forestRand() * 1.6;
+        const rx = pt.x + Math.cos(ang) * dist;
+        const rz = pt.z + Math.sin(ang) * dist;
+        if (isClearForestSpot(rx, rz)) {
+          addBushOrRock(rx, rz, 'rock', 0.68 + forestRand() * 0.48);
+        }
+      }
+    }
+    // Low accent bushes & small rocks framing the open south across-the-road edge (zero height occlusion)
+    const southEdgeProps: Array<[number, number, 'bush' | 'rock', number]> = [
+      [-11.5, southMaxZ + 3.6, 'bush', 0.95],
+      [-5.2, southMaxZ + 3.9, 'rock', 0.72],
+      [0.4, southMaxZ + 4.1, 'bush', 0.82],
+      [6.2, southMaxZ + 3.8, 'rock', 0.68],
+      [11.4, southMaxZ + 3.6, 'bush', 0.92],
+      [18.2, southMaxZ + 3.8, 'rock', 0.74],
+      [24.5, southMaxZ + 3.6, 'bush', 0.9],
+      [29.8, southMaxZ + 3.9, 'rock', 0.7],
+    ];
+    southEdgeProps.forEach(([x, z, kind, s]) => addBushOrRock(x, z, kind, s));
 
     // Lush 3D wind-swaying meadow ecosystem (grass tufts, clover, wildflowers, lavender,
     // woodland ferns, pond cattails, forest mushrooms, pebbles, mossy boulders & dynamic empty-tile tufts)
     this.meadowScatter = createMeadowScatter({
       gridW: GRID_W,
-      gridH: GRID_H,
+      gridH: GRID_H_MAIN,
       tileSize: TILE_SIZE,
       originX: FARM_ORIGIN_X,
       originZ: FARM_ORIGIN_Z,
       roadZ,
+      southFarmMaxZ: FARM_ORIGIN_Z + GRID_H * TILE_SIZE,
       drivewayX: archCenter.wx,
       drivewayZMin: roadZ - 7.4,
       pondCenter: { x: -22.5, z: -2.5, rx: 5.5, rz: 7.4 },
-      streamCenter: { x: -25.8, z: 11.5, width: 3.3, length: 28, rotY: -0.28 },
+      streamCenter: { x: streamCenterX, z: streamCenterZ, width: STREAM_WIDTH + 0.25, length: streamLen, rotY: STREAM_ROT_Y },
       avoidSpots: [
         { x: -4.6, z: roadZ - 1.9, r: 2.1 }, // roadside stand
         { x: 2.8, z: roadZ - 1.85, r: 1.8 }, // order board
         { x: 5.2, z: roadZ - 0.15, r: 2.0 }, // pickup truck
-        { x: 16.2, z: roadZ - 3.35, r: 4.35 }, // town station platform & tracks
+        { x: 35.4, z: roadZ - 3.35, r: 4.5 }, // town station platform & tracks
+        { x: BRIDGE_CENTER_X, z: roadZ, r: BRIDGE_SPAN_LEN / 2 + 1.0 }, // 3D arched bridge & stone abutments
       ],
       quality: this.graphics.quality,
     });
@@ -1383,7 +1632,7 @@ export class FarmEngine {
     // Physically-based Rayleigh/Mie atmospheric Sky Dome with volumetric-look FBM clouds,
     // Belt of Venus twilight arch, solar corona, and Milky Way night stars.
     this.skyDomeMat = createPhysicalSkyDomeMaterial();
-    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(148, 32, 24), this.skyDomeMat);
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(162, 32, 24), this.skyDomeMat);
     this.skyDome.visible = this.graphics.atmosphereEnabled;
     this.scene.add(this.skyDome);
 
@@ -1482,15 +1731,24 @@ export class FarmEngine {
 
   private buildGridAndGhost() {
     const linePts: number[] = [];
-    const totalW = GRID_W * TILE_SIZE;
-    const totalD = GRID_H * TILE_SIZE;
-    for (let i = 0; i <= GRID_W; i++) {
-      const x = FARM_ORIGIN_X + i * TILE_SIZE;
-      linePts.push(x, 0.045, FARM_ORIGIN_Z, x, 0.045, FARM_ORIGIN_Z + totalD);
-    }
-    for (let j = 0; j <= GRID_H; j++) {
-      const z = FARM_ORIGIN_Z + j * TILE_SIZE;
-      linePts.push(FARM_ORIGIN_X, 0.045, z, FARM_ORIGIN_X + totalW, 0.045, z);
+    // Draw two exact symmetrical 32×20 buildable grids parallel to the north and south road edges
+    const gridRects: Array<[number, number, number, number]> = [
+      [0, GRID_W, 0, ROAD_Z_MIN], // Full Main Farm (32×20)
+      [0, GRID_W, ROAD_Z_MAX + 1, GRID_H], // Full Across-the-Road side (32×20)
+    ];
+    for (const [xStart, xEnd, zStart, zEnd] of gridRects) {
+      const worldX0 = FARM_ORIGIN_X + xStart * TILE_SIZE;
+      const worldX1 = FARM_ORIGIN_X + xEnd * TILE_SIZE;
+      const worldZ0 = FARM_ORIGIN_Z + zStart * TILE_SIZE;
+      const worldZ1 = FARM_ORIGIN_Z + zEnd * TILE_SIZE;
+      for (let i = xStart; i <= xEnd; i++) {
+        const x = FARM_ORIGIN_X + i * TILE_SIZE;
+        linePts.push(x, 0.045, worldZ0, x, 0.045, worldZ1);
+      }
+      for (let j = zStart; j <= zEnd; j++) {
+        const z = FARM_ORIGIN_Z + j * TILE_SIZE;
+        linePts.push(worldX0, 0.045, z, worldX1, 0.045, z);
+      }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3));
@@ -1681,39 +1939,136 @@ export class FarmEngine {
     }
   }
 
+  private createExpansionSign(
+    zoneId: ZoneId,
+    label: string,
+    eligible: boolean,
+    requiresPermit: boolean,
+    hasHiddenDecor: boolean,
+    unlockLevel: number
+  ): THREE.Group {
+    const sign = new THREE.Group();
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x7c4a21, roughness: 0.85 });
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.35, 0.14), postMat);
+    post.position.y = 0.675;
+    post.userData.lockedZone = zoneId;
+    post.userData.isExpansionSign = true;
+    sign.add(post);
+
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: requiresPermit ? 0xb45309 : eligible ? 0x5c391b : 0x4b5563,
+      roughness: 0.72,
+    });
+    const board = new THREE.Mesh(new THREE.BoxGeometry(1.72, 1.04, 0.14), frameMat);
+    board.position.set(0, 1.48, 0);
+    board.userData.lockedZone = zoneId;
+    board.userData.isExpansionSign = true;
+    sign.add(board);
+
+    // Canvas face showing zone name, status, and icon
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 154;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = eligible ? (requiresPermit ? '#fef3c7' : '#fff8ea') : '#e5e7eb';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = eligible ? (requiresPermit ? '#d97706' : '#8b5a2b') : '#6b7280';
+      ctx.lineWidth = 10;
+      ctx.strokeRect(5, 5, canvas.width - 10, canvas.height - 10);
+
+      ctx.fillStyle = eligible ? (requiresPermit ? '#92400e' : '#3d2614') : '#374151';
+      ctx.font = 'bold 26px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(eligible ? (requiresPermit ? '★ PERMIT ZONE' : 'ขยายพื้นที่') : '🔒 LOCKED', 128, 44);
+
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillStyle = eligible ? '#5c391b' : '#4b5563';
+      const shortLabel = label.length > 16 ? label.slice(0, 15) + '…' : label;
+      ctx.fillText(shortLabel, 128, 86);
+
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillStyle = eligible ? '#2d7a32' : '#991b1b';
+      ctx.fillText(
+        hasHiddenDecor ? `LV.${unlockLevel} · ★ ของพิเศษ` : `LV.${unlockLevel}`,
+        128,
+        122
+      );
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const faceMat = new THREE.MeshBasicMaterial({ map: tex });
+    const faceFront = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 0.9), faceMat);
+    faceFront.position.set(0, 1.48, 0.08);
+    faceFront.userData.lockedZone = zoneId;
+    faceFront.userData.isExpansionSign = true;
+    sign.add(faceFront);
+
+    const faceBack = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 0.9), faceMat);
+    faceBack.position.set(0, 1.48, -0.08);
+    faceBack.rotation.y = Math.PI;
+    faceBack.userData.lockedZone = zoneId;
+    faceBack.userData.isExpansionSign = true;
+    sign.add(faceBack);
+
+    sign.traverse((o) => {
+      o.userData.lockedZone = zoneId;
+      o.userData.isExpansionSign = true;
+    });
+    return sign;
+  }
+
   private rebuildZoneOverlays() {
     while (this.zoneOverlayGroup.children.length > 0) {
       const c = this.zoneOverlayGroup.children.pop()!;
       c.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
-          (obj as THREE.Mesh).geometry.dispose();
+          const mesh = obj as THREE.Mesh;
+          mesh.geometry.dispose();
+          const m = mesh.material;
+          if (!Array.isArray(m) && (m as THREE.MeshBasicMaterial).map) {
+            (m as THREE.MeshBasicMaterial).map?.dispose();
+            m.dispose();
+          }
         }
       });
     }
 
-    const tintMat = new THREE.MeshBasicMaterial({
+    const tintEligibleMat = new THREE.MeshBasicMaterial({
       color: 0x3b5924,
       transparent: true,
-      opacity: 0.18,
+      opacity: 0.16,
+      depthWrite: false,
+    });
+    const tintLockedMat = new THREE.MeshBasicMaterial({
+      color: 0x334155,
+      transparent: true,
+      opacity: 0.24,
       depthWrite: false,
     });
     const stakeMat = new THREE.MeshStandardMaterial({ color: 0xb08968, roughness: 0.85 });
     const tapeYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55 });
     const tapeRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.55 });
+    const tapeGoldMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.3 });
 
     for (const zDef of ZONES) {
       if (this.state.unlockedZones.includes(zDef.id)) continue;
+      const elig = checkZoneUnlockEligibility(this.state, zDef.id);
       const w = (zDef.maxX - zDef.minX + 1) * TILE_SIZE;
       const d = (zDef.maxZ - zDef.minZ + 1) * TILE_SIZE;
       const center = gridToWorldCenter(zDef.minX, zDef.minZ, zDef.maxX - zDef.minX + 1, zDef.maxZ - zDef.minZ + 1);
 
-      const overlay = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.12, d - 0.12), tintMat);
+      const overlay = new THREE.Mesh(
+        new THREE.PlaneGeometry(w - 0.12, d - 0.12),
+        elig.eligible ? tintEligibleMat : tintLockedMat
+      );
       overlay.rotation.x = -Math.PI / 2;
       overlay.position.set(center.wx, 0.032, center.wz);
       overlay.userData.lockedZone = zDef.id;
       this.zoneOverlayGroup.add(overlay);
 
-      // Wooden boundary stakes + yellow/red caution tape strips along perimeter
+      // Wooden boundary stakes + caution tape strips along perimeter
       const corners: Array<[number, number]> = [
         [center.wx - w / 2 + 0.35, center.wz - d / 2 + 0.35],
         [center.wx + w / 2 - 0.35, center.wz - d / 2 + 0.35],
@@ -1740,7 +2095,7 @@ export class FarmEngine {
           const stripLen = len / segCount;
           const tape = new THREE.Mesh(
             new THREE.BoxGeometry(stripLen * 0.98, 0.08, 0.04),
-            s % 2 === 0 ? tapeYellowMat : tapeRedMat
+            zDef.requiresPermit ? (s % 2 === 0 ? tapeGoldMat : tapeRedMat) : s % 2 === 0 ? tapeYellowMat : tapeRedMat
           );
           tape.position.set(mx, 0.62, mz);
           tape.rotation.y = -Math.atan2(bz - az, bx - ax);
@@ -1749,17 +2104,64 @@ export class FarmEngine {
         }
       }
 
-      // Scattered decorative locked obstacles (trees/bushes/boulders) inside locked chunk
+      // Clickable 3D wooden Expansion Sign at the center of each locked zone
+      const sign = this.createExpansionSign(
+        zDef.id,
+        zDef.name,
+        elig.eligible,
+        Boolean(zDef.requiresPermit),
+        Boolean(zDef.hiddenDecor),
+        zDef.unlockLevel
+      );
+      sign.position.set(center.wx, 0, center.wz + (zDef.hiddenDecor ? 1.35 : 0));
+      this.zoneOverlayGroup.add(sign);
+
+      // Hidden Special Decoration preview (locked until the zone is purchased!)
+      let decorCenter: { wx: number; wz: number } | null = null;
+      if (zDef.hiddenDecor) {
+        const fp = getFootprint(zDef.hiddenDecor.kind, zDef.hiddenDecor.rotation || 0);
+        decorCenter = gridToWorldCenter(
+          zDef.minX + zDef.hiddenDecor.relX,
+          zDef.minZ + zDef.hiddenDecor.relZ,
+          fp.w,
+          fp.d
+        );
+        const pedestal = new THREE.Mesh(
+          new THREE.RingGeometry(0.95, 1.25, 20),
+          new THREE.MeshBasicMaterial({
+            color: 0xfde047,
+            transparent: true,
+            opacity: 0.72,
+            side: THREE.DoubleSide,
+          })
+        );
+        pedestal.rotation.x = -Math.PI / 2;
+        pedestal.position.set(decorCenter.wx, 0.055, decorCenter.wz);
+        pedestal.userData.lockedZone = zDef.id;
+        this.zoneOverlayGroup.add(pedestal);
+
+        const hiddenMesh = buildPlaceableModel(zDef.hiddenDecor.kind, this.mats);
+        hiddenMesh.position.set(decorCenter.wx, 0, decorCenter.wz);
+        hiddenMesh.rotation.y = (zDef.hiddenDecor.rotation || 0) * (Math.PI / 2);
+        hiddenMesh.traverse((o) => {
+          o.userData.lockedZone = zDef.id;
+        });
+        this.zoneOverlayGroup.add(hiddenMesh);
+      }
+
+      // Scattered decorative locked obstacles (trees/bushes/boulders) avoiding sign & hidden decor
       const cols = zDef.maxX - zDef.minX + 1;
       const rows = zDef.maxZ - zDef.minZ + 1;
-      const propCount = Math.min(6, Math.max(2, Math.floor((cols * rows) / 14)));
+      const propCount = Math.min(12, Math.max(2, Math.floor((cols * rows) / 16)));
       for (let p = 0; p < propCount; p++) {
-        const px = center.wx + ((((p * 37) % 100) / 100) - 0.5) * (w - 1.8);
-        const pz = center.wz + ((((p * 61 + 19) % 100) / 100) - 0.5) * (d - 1.8);
+        const px = center.wx + ((((p * 37) % 100) / 100) - 0.5) * (w - 1.6);
+        const pz = center.wz + ((((p * 61 + 19) % 100) / 100) - 0.5) * (d - 1.6);
+        if (Math.hypot(px - sign.position.x, pz - sign.position.z) < 1.7) continue;
+        if (decorCenter && Math.hypot(px - decorCenter.wx, pz - decorCenter.wz) < 2.2) continue;
         const kind = p % 3 === 0 ? 'tree_oak' : p % 3 === 1 ? 'boulder' : 'dead_bush';
         const prop = buildPlaceableModel(kind, this.mats);
         prop.position.set(px, 0, pz);
-        prop.scale.setScalar(0.88 + (p % 2) * 0.14);
+        prop.scale.setScalar(0.84 + (p % 2) * 0.14);
         prop.userData.lockedZone = zDef.id;
         this.zoneOverlayGroup.add(prop);
       }
@@ -1779,12 +2181,12 @@ export class FarmEngine {
 
   private rebuildFpSolids() {
     const solids: SolidRect[] = [];
-    const roadZ = FARM_ORIGIN_Z + GRID_H * TILE_SIZE + 1.55;
+    const roadZ = FARM_ORIGIN_Z + GRID_H_MAIN * TILE_SIZE + TILE_SIZE;
     // Static roadside props
     solids.push({ minX: -6.1, maxX: -3.1, minZ: roadZ - 2.9, maxZ: roadZ - 0.9 }); // roadside stand
     solids.push({ minX: 1.9, maxX: 3.7, minZ: roadZ - 2.4, maxZ: roadZ - 1.3 }); // order board
     solids.push({ minX: 3.0, maxX: 7.4, minZ: roadZ - 1.3, maxZ: roadZ + 1.0 }); // parked pickup truck
-    solids.push({ minX: 12.4, maxX: 20.0, minZ: roadZ - 5.35, maxZ: roadZ - 1.35 }); // town station & tracks
+    solids.push({ minX: 31.6, maxX: 39.2, minZ: roadZ - 5.35, maxZ: roadZ - 1.35 }); // town station & tracks
 
     const walkableKinds = new Set<PlaceableKind>([
       'plot',
@@ -3401,13 +3803,7 @@ export class FarmEngine {
     this.isNpcAdminEditMode = true;
     this.npcAdminEditId = npcId;
     this.state = this.cloneState(npcState);
-    const allZones: ZoneId[] = [
-      'starter',
-      'east_meadow',
-      'west_glade',
-      'north_orchard',
-      'south_pasture',
-    ];
+    const allZones: ZoneId[] = ZONES.map((z) => z.id);
     this.state.unlockedZones = [...new Set([...(this.state.unlockedZones || []), ...allZones])];
     this.setSelectedItem(null);
     this.cb.onRadialPlot(null);
@@ -4543,12 +4939,18 @@ export class FarmEngine {
     const res = unlockZoneWithMaterials(this.state, zoneId, useDiamondsForMissing);
     if (!res.ok) {
       farmAudio.playError();
-      if (res.reason === 'level_locked') {
+      if (res.reason === 'need_main_roadside') {
+        this.cb.onToast('ต้องปลดล็อกพื้นที่ติดถนนฝั่งฟาร์มหลักก่อน (หรือถึงเลเวล 22)', 'warn');
+      } else if (res.reason === 'not_adjacent') {
+        this.cb.onToast('ต้องปลดล็อกพื้นที่ที่ติดกันก่อน', 'warn');
+      } else if (res.reason === 'level_locked') {
         this.cb.onToast(`ต้องถึงเลเวล ${zDef.unlockLevel} เพื่อปลดล็อก ${zDef.name}`, 'warn');
+      } else if (res.reason === 'no_coins') {
+        this.cb.onToast(`เหรียญไม่พอ (ต้องใช้ ${zDef.cost} เหรียญ)`, 'warn');
       } else if (res.reason === 'no_diamonds') {
         this.cb.onToast('เพชรไม่พอสำหรับปลดล็อกพื้นที่', 'warn');
       } else {
-        this.cb.onToast(`ขาดโฉนดที่ดิน/ค้อนไม้/หลักเขต สำหรับ ${zDef.name}`, 'warn');
+        this.cb.onToast(`ขาดเอกสารขยายที่ดินสำหรับ ${zDef.name}`, 'warn');
       }
       return false;
     }
@@ -4558,17 +4960,43 @@ export class FarmEngine {
       zDef.maxX - zDef.minX + 1,
       zDef.maxZ - zDef.minZ + 1
     );
-    // Celebratory 3D confetti & leaf particle burst!
-    this.spawnBurst(center.wx, 1.4, center.wz, 28, 0x86efac);
-    this.spawnBurst(center.wx, 1.9, center.wz, 22, 0xfde047);
-    this.spawnBurst(center.wx, 1.6, center.wz, 16, 0xf472b6);
-    this.addPopup(center.wx, 2.6, center.wz, `ปลดล็อก ${zDef.name}!`, '#86efac');
+    // Celebratory 3D dust & golden sparkle burst!
+    this.spawnBurst(center.wx, 1.2, center.wz, 28, 0xd6c7a9);
+    this.spawnBurst(center.wx, 1.8, center.wz, 26, 0xfde047);
+    this.spawnBurst(center.wx, 1.5, center.wz, 18, 0x86efac);
+    const expText = res.expEarned ? ` +${res.expEarned} EXP` : '';
+    this.addPopup(center.wx, 2.7, center.wz, `ปลดล็อก ${zDef.name}!${expText}`, '#ffe066');
     this.rebuildZoneOverlays();
+    this.rebuildAllItemMeshes();
     this.rebuildEditGridOverlay();
+    this.refreshMeadowOccupancy();
     farmAudio.playLevelUp();
-    this.cb.onToast(`ปลดล็อก ${zDef.name} สำเร็จ!`, 'gold');
+    if (res.unlockedDecorKind) {
+      const decorName = PLACEABLES[res.unlockedDecorKind]?.name || res.unlockedDecorKind;
+      this.cb.onToast(`ปลดล็อก ${zDef.name} สำเร็จ! ได้รับของตกแต่งพิเศษ: ${decorName}`, 'gold');
+    } else {
+      this.cb.onToast(`ปลดล็อก ${zDef.name} สำเร็จ!${expText}`, 'gold');
+    }
+    if (res.leveledUp && res.levelUpInfo) {
+      this.cb.onLevelUp?.(res.levelUpInfo);
+    }
     this.saveAndEmit();
     return true;
+  }
+
+  public adminToggleZone(zoneId: ZoneId, unlock: boolean) {
+    if (zoneId === 'starter') return;
+    toggleZoneForAdmin(this.state, zoneId, unlock);
+    this.rebuildZoneOverlays();
+    this.rebuildAllItemMeshes();
+    this.rebuildEditGridOverlay();
+    this.refreshMeadowOccupancy();
+    const zDef = ZONES.find((z) => z.id === zoneId);
+    this.cb.onToast(
+      `Admin: ${unlock ? 'ปลดล็อก' : 'ล็อก'} ${zDef?.name || zoneId} แล้ว`,
+      unlock ? 'gold' : 'warn'
+    );
+    this.saveAndEmit();
   }
 
   public triggerSellRoadsideCustom(
@@ -5221,6 +5649,9 @@ export class FarmEngine {
   public adminUnlockAllAreas() {
     unlockAllAreasForAdmin(this.state);
     this.rebuildZoneOverlays();
+    this.rebuildAllItemMeshes();
+    this.rebuildEditGridOverlay();
+    this.refreshMeadowOccupancy();
     farmAudio.playLevelUp();
     this.spawnBurst(0, 2.2, 0, 32, 0x86efac);
     this.cb.onToast('Admin: ปลดล็อกทุกพื้นที่และโซนพิเศษเรียบร้อย!', 'gold');
@@ -5521,7 +5952,7 @@ export class FarmEngine {
   }
 
   private updateTruck(dt: number) {
-    const roadZ = FARM_ORIGIN_Z + GRID_H * TILE_SIZE + 2.15;
+    const roadZ = FARM_ORIGIN_Z + GRID_H_MAIN * TILE_SIZE + TILE_SIZE;
     const homeX = 5.4;
     const nowMs = Date.now();
 
@@ -5575,7 +6006,7 @@ export class FarmEngine {
       } else {
         this.truckGroup.rotation.z = 0;
       }
-      this.truckGroup.position.set(homeX, 0.02 + Math.sin(this.elapsedClock * 11) * 0.004 + hopY, roadZ - 0.1);
+      this.truckGroup.position.set(homeX, 0.065 + Math.sin(this.elapsedClock * 11) * 0.004 + hopY, roadZ - 0.1);
       return;
     }
 
@@ -5595,26 +6026,35 @@ export class FarmEngine {
     if (pTotal < 0.33) {
       if (cargo) cargo.visible = true;
       const p = pTotal / 0.33;
-      this.truckGroup.position.x = homeX + p * p * 38;
-      this.truckGroup.position.y = 0.02 + Math.abs(Math.sin(this.elapsedClock * 20)) * 0.04;
+      const tx = homeX + p * p * 38;
+      const deckY = getRoadDeckY(tx);
+      const slope = getRoadDeckSlope(tx);
+      this.truckGroup.position.x = tx;
+      this.truckGroup.position.y = deckY + 0.005 + Math.abs(Math.sin(this.elapsedClock * 20)) * 0.04;
+      this.truckGroup.rotation.z = Math.atan(slope);
       this.truckDustTimer += dt;
       if (this.truckDustTimer > 0.075) {
         this.truckDustTimer = 0;
-        this.spawnBurst(this.truckGroup.position.x - 1.55, 0.22, this.truckGroup.position.z, 2, 0xd9c29c);
+        this.spawnBurst(tx - 1.55, deckY + 0.2, this.truckGroup.position.z, 2, 0xd9c29c);
       }
     } else if (pTotal < 0.67) {
       if (cargo) cargo.visible = false;
-      this.truckGroup.position.x = 60; // Off-screen delivering!
+      this.truckGroup.position.x = 68; // Off-screen delivering past extended right map!
+      this.truckGroup.rotation.z = 0;
     } else {
       if (cargo) cargo.visible = false;
       const p = (pTotal - 0.67) / 0.33;
       const eased = 1 - Math.pow(1 - p, 2);
-      this.truckGroup.position.x = -36 + eased * (homeX + 36);
-      this.truckGroup.position.y = 0.02 + Math.abs(Math.sin(this.elapsedClock * 18)) * 0.03;
+      const tx = -36 + eased * (homeX + 36);
+      const deckY = getRoadDeckY(tx);
+      const slope = getRoadDeckSlope(tx);
+      this.truckGroup.position.x = tx;
+      this.truckGroup.position.y = deckY + 0.005 + Math.abs(Math.sin(this.elapsedClock * 18)) * 0.03;
+      this.truckGroup.rotation.z = Math.atan(slope);
       this.truckDustTimer += dt;
       if (this.truckDustTimer > 0.09) {
         this.truckDustTimer = 0;
-        this.spawnBurst(this.truckGroup.position.x - 1.55, 0.22, this.truckGroup.position.z, 2, 0xd9c29c);
+        this.spawnBurst(tx - 1.55, deckY + 0.16, this.truckGroup.position.z, 2, 0xd9c29c);
       }
     }
   }
@@ -5622,8 +6062,8 @@ export class FarmEngine {
   // ---------- NPC VISITOR AI ----------
 
   private updateNpcAi(dt: number) {
-    const roadZ = FARM_ORIGIN_Z + GRID_H * TILE_SIZE + 2.15;
-    const zBase = roadZ - 1.35;
+    const roadZ = FARM_ORIGIN_Z + GRID_H_MAIN * TILE_SIZE + TILE_SIZE;
+    const zBase = roadZ - 1.15;
     const leftLeg = this.npcMesh.userData.leftLeg as THREE.Group | undefined;
     const rightLeg = this.npcMesh.userData.rightLeg as THREE.Group | undefined;
     const leftArm = this.npcMesh.userData.leftArm as THREE.Group | undefined;
@@ -5708,7 +6148,7 @@ export class FarmEngine {
       } else {
         this.npcWalkX += dir * step;
       }
-      this.npcMesh.position.set(this.npcWalkX, 0, zBase);
+      this.npcMesh.position.set(this.npcWalkX, Math.max(0, getRoadDeckY(this.npcWalkX) - ROAD_BASE_Y), zBase);
       this.npcMesh.rotation.y = THREE.MathUtils.lerp(this.npcMesh.rotation.y, dir > 0 ? Math.PI / 2 : -Math.PI / 2, Math.min(1, dt * 8));
       applyWalkCycle(this.elapsedClock * 8.5);
       return;
@@ -5789,7 +6229,7 @@ export class FarmEngine {
     // 'leaving'
     const exitTarget = this.npcExitDir * 15;
     this.npcWalkX += this.npcExitDir * 2.75 * dt;
-    this.npcMesh.position.set(this.npcWalkX, 0, zBase);
+    this.npcMesh.position.set(this.npcWalkX, Math.max(0, getRoadDeckY(this.npcWalkX) - ROAD_BASE_Y), zBase);
     this.npcMesh.rotation.y = THREE.MathUtils.lerp(
       this.npcMesh.rotation.y,
       this.npcExitDir > 0 ? Math.PI / 2 : -Math.PI / 2,
@@ -5937,6 +6377,39 @@ export class FarmEngine {
       }
     }
     return null;
+  }
+
+  private findLockedZoneSignHit(clientX: number, clientY: number): ZoneId | null {
+    if (this.toolState.tool !== 'interact') return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    _pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    _raycaster.setFromCamera(_pointer, this.camera);
+    const hits = _raycaster.intersectObjects(this.zoneOverlayGroup.children, true);
+    for (const h of hits) {
+      let cur: THREE.Object3D | null = h.object;
+      while (cur) {
+        if (cur.userData.lockedZone && cur.userData.isExpansionSign) {
+          return cur.userData.lockedZone as ZoneId;
+        }
+        cur = cur.parent;
+      }
+    }
+    return null;
+  }
+
+  private handleLockedZoneClick(zoneId: ZoneId) {
+    const elig = checkZoneUnlockEligibility(this.state, zoneId);
+    if (!elig.eligible) {
+      farmAudio.playError();
+      this.cb.onToast(elig.message || 'ยังไม่สามารถปลดล็อกพื้นที่นี้ได้', 'warn');
+      return;
+    }
+    if (this.cb.onOpenExpandZone) {
+      this.cb.onOpenExpandZone(zoneId);
+    } else {
+      this.unlockZone(zoneId);
+    }
   }
 
   private findInteractiveItemHit(clientX: number, clientY: number): PlacedItem | null {
@@ -6774,14 +7247,10 @@ export class FarmEngine {
       return;
     }
 
-    // Check locked expansion zone tap — open Expansion Pop-up Modal
+    // Check locked expansion zone tap — enforce prerequisite toast before opening Expand Land modal
     const zoneId = getZoneAt(gx, gz);
     if (zoneId && !this.state.unlockedZones.includes(zoneId) && !isDrag) {
-      if (this.cb.onOpenExpandZone) {
-        this.cb.onOpenExpandZone(zoneId);
-      } else {
-        this.unlockZone(zoneId);
-      }
+      this.handleLockedZoneClick(zoneId);
       return;
     }
 
@@ -7368,6 +7837,15 @@ export class FarmEngine {
           return;
         }
 
+        // Direct 3D raycast for clickable Expansion Signs & locked zone props
+        const hitLockedZone = this.findLockedZoneSignHit(e.clientX, e.clientY);
+        if (hitLockedZone) {
+          this.cb.onRadialPlot(null);
+          this.cb.onDecorAction?.(null);
+          this.handleLockedZoneClick(hitLockedZone);
+          return;
+        }
+
         const hit = this.getPointerWorldHit(e.clientX, e.clientY);
         if (hit) {
           const { gx, gz } = worldToGridTile(hit.x, hit.z);
@@ -7560,7 +8038,7 @@ export class FarmEngine {
       if (this.cameraViewMode === 'orbit') {
         this.camera.fov = aspect < 1 ? Math.min(64, 36 / Math.sqrt(aspect)) : 36;
       }
-      this.controls.maxDistance = aspect < 1 ? 58 : 48;
+      this.controls.maxDistance = aspect < 1 ? 92 : 80;
       this.camera.updateProjectionMatrix();
       this.effectiveDpr = this.computeEffectiveDpr();
       this.renderer.setPixelRatio(this.effectiveDpr);
@@ -8165,9 +8643,9 @@ export class FarmEngine {
         }
       }
       this.controls.update();
-      // Clamp pan target inside farm boundary
-      this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -16, 16);
-      this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -14, 18);
+      // Clamp pan target inside symmetrical extended farm & west bridge boundaries
+      this.controls.target.x = THREE.MathUtils.clamp(this.controls.target.x, -28, 34);
+      this.controls.target.z = THREE.MathUtils.clamp(this.controls.target.z, -14, 42);
       this.controls.target.y = THREE.MathUtils.clamp(this.controls.target.y, 0, 2.5);
     }
 

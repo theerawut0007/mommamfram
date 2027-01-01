@@ -31,6 +31,7 @@ import {
   FERTILIZERS,
   GRID_H,
   GRID_W,
+  MACHINE_MASTERY_TIERS,
   MATERIALS,
   ORDER_BOARD_SLOTS,
   ORDER_CUSTOMERS,
@@ -46,6 +47,8 @@ import {
   FertilizerId,
   LayoutJsonPayload,
   LevelUpInfo,
+  MachineKind,
+  MachineMasteryState,
   MaterialId,
   NpcVisitor,
   OreId,
@@ -53,6 +56,7 @@ import {
   PlacedItem,
   ProductId,
   QuestMetric,
+  RecipeDef,
   SaveState,
   SpecialZoneId,
   StorageType,
@@ -242,6 +246,105 @@ export function unlockMachineSlot(
   state.diamonds -= cost;
   item.maxSlots = cur + 1;
   return { ok: true, cost, newSlots: cur + 1 };
+}
+
+// ============================================================
+// MACHINE MASTERY (1–3 STARS)
+// ============================================================
+
+export interface MachineMasteryInfo {
+  machine: MachineKind;
+  producedCount: number;
+  totalProdSec: number;
+  stars: 0 | 1 | 2 | 3;
+  nextTier: (typeof MACHINE_MASTERY_TIERS)[number] | null;
+  progress: number; // 0..1 towards next tier (1 when maxed at 3 stars)
+  coinBonusMult: number; // 1.1 at 1+ stars
+  expBonusMult: number; // 1.15 at 2+ stars
+  timeMult: number; // 0.85 at 3 stars
+}
+
+export function getMachineForProduct(productId: ProductId): MachineKind | null {
+  const recipe = RECIPES.find((r) => r.output === productId);
+  return recipe ? recipe.machine : null;
+}
+
+export function getMachineMasteryInfo(state: SaveState, machine: MachineKind): MachineMasteryInfo {
+  const entry = state.machineMastery?.[machine];
+  const producedCount = Math.max(0, Math.floor(entry?.producedCount || 0));
+  const totalProdSec = Math.max(0, Number(entry?.totalProdSec) || 0);
+
+  let stars: 0 | 1 | 2 | 3 = 0;
+  for (const tier of MACHINE_MASTERY_TIERS) {
+    if (producedCount >= tier.requiredProduced || totalProdSec >= tier.requiredProdSec) {
+      stars = tier.stars;
+    }
+  }
+
+  const nextTier = MACHINE_MASTERY_TIERS.find((t) => t.stars > stars) ?? null;
+  let progress = 1;
+  if (nextTier) {
+    const prodRatio = Math.min(1, producedCount / Math.max(1, nextTier.requiredProduced));
+    const secRatio = Math.min(1, totalProdSec / Math.max(1, nextTier.requiredProdSec));
+    progress = Math.max(prodRatio, secRatio);
+  }
+
+  return {
+    machine,
+    producedCount,
+    totalProdSec,
+    stars,
+    nextTier,
+    progress,
+    coinBonusMult: stars >= 1 ? 1.1 : 1,
+    expBonusMult: stars >= 2 ? 1.15 : 1,
+    timeMult: stars >= 3 ? 0.85 : 1,
+  };
+}
+
+export function recordMachineMastery(
+  state: SaveState,
+  machine: MachineKind,
+  qty: number,
+  durationSec: number
+): { prevStars: 0 | 1 | 2 | 3; newStars: 0 | 1 | 2 | 3; leveledUp: boolean } {
+  const prevStars = getMachineMasteryInfo(state, machine).stars;
+  if (!state.machineMastery) state.machineMastery = {};
+  const prev: MachineMasteryState = state.machineMastery[machine] || {
+    producedCount: 0,
+    totalProdSec: 0,
+  };
+  state.machineMastery[machine] = {
+    producedCount: prev.producedCount + Math.max(0, Math.floor(qty)),
+    totalProdSec: prev.totalProdSec + Math.max(0, durationSec),
+  };
+  const newStars = getMachineMasteryInfo(state, machine).stars;
+  return { prevStars, newStars, leveledUp: newStars > prevStars };
+}
+
+export function getEffectiveRecipeDuration(state: SaveState, recipe: RecipeDef): number {
+  const info = getMachineMasteryInfo(state, recipe.machine);
+  return Math.max(5, Math.round(recipe.durationSec * info.timeMult));
+}
+
+export function getProductMasteryCoinMultiplier(state: SaveState, productId: ProductId): number {
+  const machine = getMachineForProduct(productId);
+  if (!machine) return 1;
+  return getMachineMasteryInfo(state, machine).coinBonusMult;
+}
+
+export function getOrderMasteryCoinBonus(state: SaveState, order: FarmOrder): number {
+  let bonus = 0;
+  for (const req of order.items) {
+    const mult = getProductMasteryCoinMultiplier(state, req.productId);
+    if (mult > 1) {
+      const def = PRODUCTS[req.productId];
+      if (def) {
+        bonus += Math.max(1, Math.round(def.sellPrice * req.qty * (mult - 1)));
+      }
+    }
+  }
+  return bonus;
 }
 
 const NPC_PERSONAS: Array<{
@@ -437,7 +540,8 @@ export function acceptNpcVisitor(
   const cfg = getEffectiveEconomyConfig(state);
   const visCoinMult = cfg.visitorCoinMultiplier ?? 1;
   const visExpMult = cfg.visitorExpMultiplier ?? 1;
-  const coinsEarned = Math.round(npc.coinOffer * cfg.coinMultiplier * visCoinMult);
+  const masteryMult = getProductMasteryCoinMultiplier(state, npc.productId);
+  const coinsEarned = Math.round(npc.coinOffer * cfg.coinMultiplier * visCoinMult * masteryMult);
   state.coins += coinsEarned;
   state.stats.coinsEarned += coinsEarned;
   state.stats.npcTrades = (state.stats.npcTrades || 0) + 1;
@@ -1264,11 +1368,12 @@ export function startProduction(
       ? Math.max(state.simTime, item.queue[item.queue.length - 1].readyAt)
       : state.simTime;
 
+  const effectiveDuration = getEffectiveRecipeDuration(state, recipe);
   item.queue.push({
     id: `job_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
     recipeId: recipe.id,
     startedAt: lastEnd,
-    readyAt: lastEnd + recipe.durationSec,
+    readyAt: lastEnd + effectiveDuration,
   });
   return { ok: true };
 }
@@ -1283,6 +1388,8 @@ export function collectReadyProduction(
   bonusDrop?: MaterialId | null;
   leveledUp: boolean;
   levelUpInfo?: LevelUpInfo;
+  masteryStars?: 0 | 1 | 2 | 3;
+  masteryLeveledUp?: boolean;
   reason?: string;
 } {
   if (!item.queue || item.queue.length === 0) {
@@ -1290,8 +1397,12 @@ export function collectReadyProduction(
   }
   const collected: Array<{ productId: ProductId; qty: number }> = [];
   let totalExp = 0;
+  let totalProdSec = 0;
+  let totalQty = 0;
   const remaining = [];
   let barnFull = false;
+  const machineKind = resolvePlaceableDef(item.kind)?.machineKind;
+  const expBonusBefore = machineKind ? getMachineMasteryInfo(state, machineKind).expBonusMult : 1;
 
   for (const job of item.queue) {
     if (state.simTime >= job.readyAt && !barnFull) {
@@ -1304,6 +1415,8 @@ export function collectReadyProduction(
       }
       collected.push({ productId: recipe.output, qty: recipe.outputQty });
       totalExp += recipe.exp;
+      totalQty += recipe.outputQty;
+      totalProdSec += Math.max(0, recipe.durationSec);
       state.stats.itemsProduced += recipe.outputQty;
     } else {
       remaining.push(job);
@@ -1320,19 +1433,29 @@ export function collectReadyProduction(
       reason: barnFull ? 'barn_full' : 'working',
     };
   }
+  let masteryStars: 0 | 1 | 2 | 3 = 0;
+  let masteryLeveledUp = false;
+  if (machineKind) {
+    const mRes = recordMachineMastery(state, machineKind, totalQty, totalProdSec);
+    masteryStars = mRes.newStars;
+    masteryLeveledUp = mRes.leveledUp;
+  }
+  const scaledTotalExp = Math.round(totalExp * expBonusBefore);
   const cfg = getEffectiveEconomyConfig(state);
   let bonusDrop = rollBonusDrop(Math.floor(Math.random() * 10000), cfg.dropRatePct);
   if (bonusDrop && !addMaterial(state, bonusDrop, 1)) {
     bonusDrop = null;
   }
-  const lvl = addExp(state, totalExp);
+  const lvl = addExp(state, scaledTotalExp);
   return {
     ok: true,
     collected,
-    exp: Math.round(totalExp * cfg.expMultiplier),
+    exp: Math.round(scaledTotalExp * cfg.expMultiplier),
     bonusDrop,
     leveledUp: lvl.leveledUp,
     levelUpInfo: lvl.levelUpInfo,
+    masteryStars,
+    masteryLeveledUp,
   };
 }
 
@@ -1459,9 +1582,9 @@ export function canFulfillOrder(state: SaveState, order: FarmOrder): boolean {
 
 export function generateOrder(level: number, seedNum: number, slotIndex?: number): FarmOrder {
   const available: ProductId[] = ['wheat', 'corn', 'egg', 'milk', 'bread', 'apple', 'strawberry'];
-  if (level >= 2) available.push('carrot', 'pumpkin', 'golden_wheat', 'fish', 'butter', 'cheese', 'cornbread', 'orange', 'apple_juice', 'orange_juice');
-  if (level >= 3) available.push('sugarcane', 'mushroom', 'truffle', 'wool', 'sugar_loaf', 'bacon', 'berry_juice', 'strawberry_cake', 'apple_pie');
-  if (level >= 4) available.push('watermelon', 'crystal_melon', 'turkey_egg');
+  if (level >= 2) available.push('carrot', 'pumpkin', 'golden_wheat', 'fish', 'butter', 'cheese', 'cornbread', 'orange', 'apple_juice', 'orange_juice', 'grilled_corn');
+  if (level >= 3) available.push('sugarcane', 'mushroom', 'truffle', 'wool', 'sugar_loaf', 'bacon', 'berry_juice', 'strawberry_cake', 'apple_pie', 'brown_sugar', 'syrup', 'honey_bread', 'berry_smoothie', 'glazed_cake', 'yarn', 'scarf', 'bacon_and_eggs', 'grilled_pumpkin');
+  if (level >= 4) available.push('watermelon', 'crystal_melon', 'turkey_egg', 'sweater');
 
   const safeSeed = Math.abs(Math.floor(seedNum));
   const meta = ORDER_CUSTOMERS[safeSeed % ORDER_CUSTOMERS.length];
@@ -1642,7 +1765,8 @@ export function fulfillOrder(
     consumeProduct(state, req.productId, req.qty);
   }
   const cfg = getEffectiveEconomyConfig(state);
-  const coinReward = Math.round(order.coinReward * cfg.coinMultiplier * (cfg.truckCoinMultiplier ?? 1));
+  const masteryBonus = getOrderMasteryCoinBonus(state, order);
+  const coinReward = Math.round((order.coinReward + masteryBonus) * cfg.coinMultiplier * (cfg.truckCoinMultiplier ?? 1));
   const scaledExp = Math.round(order.expReward * (cfg.truckExpMultiplier ?? 1));
   state.coins += coinReward;
   state.stats.coinsEarned += coinReward;
@@ -1689,7 +1813,8 @@ export function sendTruckOrder(
     consumeProduct(state, req.productId, req.qty);
   }
   const cfg = getEffectiveEconomyConfig(state);
-  const coinReward = Math.round(order.coinReward * cfg.coinMultiplier * (cfg.truckCoinMultiplier ?? 1));
+  const masteryBonus = getOrderMasteryCoinBonus(state, order);
+  const coinReward = Math.round((order.coinReward + masteryBonus) * cfg.coinMultiplier * (cfg.truckCoinMultiplier ?? 1));
   const expReward = Math.round(order.expReward * cfg.expMultiplier * (cfg.truckExpMultiplier ?? 1));
   state.stats.ordersCompleted += 1;
 

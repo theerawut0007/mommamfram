@@ -560,6 +560,100 @@ export function ProductIcon({ id, className = 'w-6 h-6' }: { id: ProductId | Cro
         </svg>
       );
     }
+    case 'brown_sugar':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path d="M5 18l3-10c.5-1.8 2-3 4-3s3.5 1.2 4 3l3 10a1.6 1.6 0 0 1-1.5 2H6.5A1.6 1.6 0 0 1 5 18z" fill="#c97d3b" stroke="#613610" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M8.5 14h7M9.5 10.5h5" stroke="#7c4516" strokeWidth="1.3" strokeLinecap="round" />
+          <circle cx="10.5" cy="16.5" r="0.9" fill="#ffe2a8" />
+          <circle cx="13.5" cy="12" r="0.8" fill="#ffe2a8" />
+        </svg>
+      );
+    case 'syrup':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="9" y="3.5" width="6" height="3.2" rx="1" fill="#8b5a2b" stroke="#47280d" strokeWidth="1.4" />
+          <path d="M8 7h8l1.6 5.2v6.6A2.2 2.2 0 0 1 15.4 21H8.6a2.2 2.2 0 0 1-2.2-2.2v-6.6L8 7z" fill="#d97706" stroke="#613205" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M8.5 13h7v5.2a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V13z" fill="#f59e0b" />
+          <ellipse cx="10.5" cy="10.8" rx="1.1" ry="2.2" fill="#fde68a" opacity="0.7" />
+        </svg>
+      );
+    case 'honey_bread':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="3.5" y="9" width="17" height="10.5" rx="5" fill="#d98c42" stroke="#5c3413" strokeWidth="1.9" />
+          <path d="M6.5 9.2c1.2 4 3 1.2 4.5 4.2 1.2 2.4 3-.8 4.5 2 1-2.5 2-2.2 2.5-5.6" fill="none" stroke="#f5b82e" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'berry_smoothie':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path d="M7 7h10l-1.4 13H8.4L7 7z" fill="#ffe3ed" stroke="#6b1d3d" strokeWidth="1.6" strokeLinejoin="round" />
+          <path d="M7.6 10.5h8.8l-.9 8.6H8.5l-.9-8.6z" fill="#e64980" />
+          <path d="M6.5 7.2c1.2-2.6 9.8-2.6 11 0" fill="#fff8f0" stroke="#6b1d3d" strokeWidth="1.5" />
+          <circle cx="12" cy="5" r="1.7" fill="#f03262" />
+          <path d="M14.5 7l2.5-4" stroke="#f59e0b" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'glazed_cake':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path d="M4 13l8-5 8 5v6H4v-6z" fill="#ffe0b2" stroke="#6b3e1a" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M4 13l8-5 8 5c-1.5 2.4-2.8-.2-4 1.8-1.4 2.2-2.6-.5-4 1.5-1.3-2-2.7.5-4-1.5C6.7 13 5.5 15 4 13z" fill="#d97706" stroke="#7c3e05" strokeWidth="1.3" strokeLinejoin="round" />
+          <circle cx="12" cy="7" r="2.1" fill="#e62e58" stroke="#690e26" strokeWidth="1.1" />
+        </svg>
+      );
+    case 'yarn':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <circle cx="11.5" cy="12" r="7.5" fill="#d8b4fe" stroke="#581c87" strokeWidth="1.8" />
+          <path d="M6 10c3.5-1.5 8-.8 11.5 2M5.5 14c3.5 1 8 .5 11.5-2M9 5.5c.8 4 1.8 8.5 5 12" fill="none" stroke="#7e22ce" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M17 17.5c1.6 1.2 3 .8 4 0" fill="none" stroke="#7e22ce" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'scarf':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <rect x="4" y="6" width="16" height="5.5" rx="2.5" fill="#e85d75" stroke="#691225" strokeWidth="1.7" />
+          <path d="M13 11.5h4.2l1.2 8.2h-4.4L13 11.5z" fill="#e85d75" stroke="#691225" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M8 6.3v4.9M12 6.3v4.9M14.2 15h3.8M14 19.7v1.8M16.2 19.7v1.8M18 19.7v1.8" stroke="#ffe3e8" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      );
+    case 'sweater':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path d="M8.5 4.5h7l4.5 3.5-2 3.8-2.2-1.2V19.5H8.2v-8.9L6 11.8 4 8l4.5-3.5z" fill="#4a90d9" stroke="#1e3a5f" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M9.5 4.8a2.5 2.5 0 0 0 5 0" fill="#dbeafe" stroke="#1e3a5f" strokeWidth="1.3" />
+          <path d="M8.5 13h7M8.5 16h7" stroke="#bae6fd" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'bacon_and_eggs':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <ellipse cx="12" cy="12.5" rx="9" ry="7.2" fill="#f1f5f9" stroke="#475569" strokeWidth="1.7" />
+          <path d="M6.5 13c1-2.5 3.5-4 5.5-2.8 1.5.9 1.8 3.2.3 4.8-1.4 1.5-5 1.2-5.8-2z" fill="#ffffff" stroke="#cbd5e1" strokeWidth="1.2" />
+          <circle cx="10.2" cy="12.8" r="2.1" fill="#f59e0b" />
+          <path d="M13 8c1.5 1.2 1.2 3 2.5 4.5s2.5 1.2 2.8 3" fill="none" stroke="#c94036" strokeWidth="2.8" strokeLinecap="round" />
+          <path d="M13 8c1.5 1.2 1.2 3 2.5 4.5s2.5 1.2 2.8 3" fill="none" stroke="#ffd8d1" strokeWidth="1" strokeLinecap="round" />
+        </svg>
+      );
+    case 'grilled_corn':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <ellipse cx="12" cy="12" rx="8.2" ry="4.2" transform="rotate(-28 12 12)" fill="#f5b82e" stroke="#7c4508" strokeWidth="1.7" />
+          <path d="M7.5 14l1.5 2M10.5 11.8l1.6 2.2M13.5 9.8l1.6 2.2" stroke="#5c2805" strokeWidth="1.6" strokeLinecap="round" />
+          <rect x="10.2" y="9" width="3.8" height="2.8" rx="0.8" fill="#fff3b0" stroke="#b45309" strokeWidth="1.1" />
+        </svg>
+      );
+    case 'grilled_pumpkin':
+      return (
+        <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+          <path d="M4.5 15.5A8 8 0 0 1 19.5 15.5z" fill="#e87822" stroke="#6b2e07" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M6.8 14.5h10.4" stroke="#5c2405" strokeWidth="1.4" strokeLinecap="round" />
+          <path d="M9 11l.8 4.2M12 10.2v5M15 11l-.8 4.2" stroke="#7c2d08" strokeWidth="1.3" strokeLinecap="round" />
+          <path d="M9 6.5c.6 1 .2 1.8 0 2.5M12.5 5.8c.6 1 .2 1.8 0 2.5M15.8 6.8c.5.9.2 1.6 0 2.2" stroke="#94a3b8" strokeWidth="1.2" strokeLinecap="round" opacity="0.8" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 24 24" className={className} aria-hidden="true">

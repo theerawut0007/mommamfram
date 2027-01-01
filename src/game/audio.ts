@@ -29,6 +29,9 @@ class FarmAudio {
   private rainGain: GainNode | null = null;
   private currentWeather: WeatherKind = 'spring';
   private currentPhase: DayPhase = 'morning';
+  private comboStep = 0;
+  private lastComboAtMs = 0;
+  private readonly comboWindowMs = 1200;
 
   // Unlock AudioContext on first user gesture (required by iOS Safari)
   unlock() {
@@ -263,6 +266,48 @@ class FarmAudio {
     const pitch = 1 + (Math.random() - 0.5) * 0.12;
     this.tone(420 * pitch, 760 * pitch, 0.11, 'sine', 0.085);
     this.tone(660 * pitch, 980 * pitch, 0.1, 'triangle', 0.045, 0.04);
+  }
+
+  resetCombo() {
+    this.comboStep = 0;
+    this.lastComboAtMs = 0;
+  }
+
+  playComboHarvest(kind: 'crop' | 'animal' | 'plant' | 'machine' = 'crop'): number {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.lastComboAtMs > this.comboWindowMs) {
+      this.comboStep = 0;
+    }
+    const step = this.comboStep;
+    this.comboStep = Math.min(step + 1, 7);
+    this.lastComboAtMs = now;
+
+    // Warm pentatonic ascending sequence (C5 -> E6)
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+    const base = scale[Math.min(step, scale.length - 1)];
+
+    if (kind === 'plant') {
+      const f = base * 0.5;
+      this.tone(f * 0.92, f * 1.15, 0.085, 'triangle', 0.08);
+      this.tone(f * 1.5, f * 1.62, 0.06, 'sine', 0.032, 0.025);
+      return step + 1;
+    }
+
+    // Bright rising pop/chime for harvesting & collecting
+    const startMult = kind === 'machine' ? 1.05 : 0.85;
+    this.tone(base * startMult, base * 1.12, 0.11, 'sine', 0.075);
+    this.tone(base * 1.25, base * 1.32, 0.095, 'triangle', 0.042, 0.038);
+    if (step >= 3) {
+      this.tone(base * 1.5, base * 1.52, 0.12, 'sine', 0.035, 0.07);
+    }
+    return step + 1;
+  }
+
+  playMasteryStarUp() {
+    const notes = [587.33, 739.99, 880.0, 1174.66];
+    notes.forEach((n, i) => {
+      this.tone(n, n * 1.01, 0.2, 'triangle', 0.075, i * 0.075);
+    });
   }
 
   playMutationChime(tier: 2 | 3 | 4) {

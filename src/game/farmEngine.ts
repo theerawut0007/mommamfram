@@ -116,7 +116,9 @@ import {
   resolvePlaceableDef,
   getFootprint,
   getLevelUnlocks,
+  getMachineMasteryInfo,
   getMysteryBoxRemainingFree,
+  getProductMasteryCoinMultiplier,
   getRequiredMaterialForObstacle,
   getStorageUsed,
   getZoneAt,
@@ -1052,9 +1054,9 @@ export class FarmEngine {
     this.fishingDockMesh.rotation.y = -Math.PI / 2;
     this.scene.add(this.fishingDockMesh);
 
-    // Level 34: The Town Station (south-east along main road)
+    // Level 34: The Town Station (north of main road, clear of delivery truck lane)
     this.townStationMesh = buildTownStation(this.mats);
-    this.townStationMesh.position.set(16.2, 0, roadZ - 2.3);
+    this.townStationMesh.position.set(16.2, 0, roadZ - 4.0);
     this.scene.add(this.townStationMesh);
 
     // Red Mystery Box (spawns only when daily quota > 0 and on a verified safe walkable spot)
@@ -1371,6 +1373,7 @@ export class FarmEngine {
         { x: -4.6, z: roadZ - 1.9, r: 2.1 }, // roadside stand
         { x: 2.8, z: roadZ - 1.85, r: 1.8 }, // order board
         { x: 5.2, z: roadZ - 0.15, r: 2.0 }, // pickup truck
+        { x: 16.2, z: roadZ - 3.35, r: 4.35 }, // town station platform & tracks
       ],
       quality: this.graphics.quality,
     });
@@ -1781,6 +1784,7 @@ export class FarmEngine {
     solids.push({ minX: -6.1, maxX: -3.1, minZ: roadZ - 2.9, maxZ: roadZ - 0.9 }); // roadside stand
     solids.push({ minX: 1.9, maxX: 3.7, minZ: roadZ - 2.4, maxZ: roadZ - 1.3 }); // order board
     solids.push({ minX: 3.0, maxX: 7.4, minZ: roadZ - 1.3, maxZ: roadZ + 1.0 }); // parked pickup truck
+    solids.push({ minX: 12.4, maxX: 20.0, minZ: roadZ - 5.35, maxZ: roadZ - 1.35 }); // town station & tracks
 
     const walkableKinds = new Set<PlaceableKind>([
       'plot',
@@ -1925,6 +1929,7 @@ export class FarmEngine {
     } else if (mode === 'paused') {
       this.clearFpInputs();
       this.setFpTarget(null);
+      farmAudio.resetCombo();
     }
     if (mode === 'playing' && prev === 'title') {
       this.setCameraToFarmView(false);
@@ -3800,9 +3805,9 @@ export class FarmEngine {
     const res = plantCropOnPlot(this.state, item, cropId);
     if (res.ok) {
       const pos = gridToWorldCenter(item.x, item.z, 1, 1);
-      this.spawnBurst(pos.wx, 0.28, pos.wz, 6, 0x8d5b34);
-      this.triggerSquash(item.id, 0.22);
-      farmAudio.playPlant();
+      this.spawnBurst(pos.wx, 0.28, pos.wz, 7, 0x8d5b34);
+      this.triggerSquash(item.id, 0.28);
+      farmAudio.playComboHarvest('plant');
       const mesh = this.itemMeshes.get(item.id);
       if (mesh) this.syncPlotVisual(item, mesh);
       this.cb.onRadialPlot(null);
@@ -4086,12 +4091,20 @@ export class FarmEngine {
     if (res.ok) {
       const producedQty = res.collected.reduce((acc, c) => acc + c.qty, 0);
       recordQuestMetric(this.state, 'itemsProduced', producedQty, this.activeClock.dayKey);
-      farmAudio.playHarvest();
-      this.triggerSquash(item.id, 0.3);
+      farmAudio.playComboHarvest('machine');
+      this.triggerSquash(item.id, 0.34);
       const pos = gridToWorldCenter(item.x, item.z, 2, 2);
       this.spawnBurst(pos.wx, 1.7, pos.wz, 14, 0xffdd55);
       const summary = res.collected.map((c) => `${PRODUCTS[c.productId].name} x${c.qty}`).join(', ');
-      this.addPopup(pos.wx, 2.5, pos.wz, `+${summary}`, '#ffe066');
+      const starPrefix = res.masteryStars && res.masteryStars > 0 ? `${'★'.repeat(res.masteryStars)} ` : '';
+      const expSuffix = res.exp > 0 ? ` · +${res.exp} EXP` : '';
+      this.addPopup(pos.wx, 2.5, pos.wz, `${starPrefix}+${summary}${expSuffix}`, '#ffe066');
+      if (res.masteryLeveledUp && res.masteryStars) {
+        const mDef = resolvePlaceableDef(item.kind);
+        farmAudio.playMasteryStarUp();
+        this.spawnBurst(pos.wx, 2.2, pos.wz, 18, 0xfde047);
+        this.cb.onToast(`⭐ ${mDef?.name || 'เครื่องผลิต'} เลื่อนเป็น Mastery ดาว ${res.masteryStars}!`, 'gold');
+      }
       this.handleActionMaterialDrop(pos.wx, 1.5, pos.wz, this.state.stats.itemsProduced * 31 + 7);
       if (res.leveledUp) {
         farmAudio.playLevelUp();
@@ -4137,14 +4150,15 @@ export class FarmEngine {
     if (res.ok && res.productId) {
       const kind = item.animals?.[0]?.kind || 'chicken';
       farmAudio.playAnimal(kind);
-      farmAudio.playHarvest();
+      farmAudio.playComboHarvest('animal');
       const entry = this.animalPhysicsMap.get(item.id);
       if (entry) triggerActorImpulse(entry.actors, 'collect');
-      this.triggerSquash(item.id, 0.20);
+      this.triggerSquash(item.id, 0.28);
       const fp = getFootprint(item.kind, item.rotation);
       const pos = gridToWorldCenter(item.x, item.z, fp.w, fp.d);
-      this.spawnBurst(pos.wx, 1.2, pos.wz, 14, 0xfff3b0);
-      this.addPopup(pos.wx, 2.0, pos.wz, `+${PRODUCTS[res.productId].name} x${res.qty}`, '#ffe066');
+      this.spawnBurst(pos.wx, 1.2, pos.wz, 13, 0xfff3b0);
+      const expSuffix = res.exp > 0 ? ` · +${res.exp} EXP` : '';
+      this.addPopup(pos.wx, 2.0, pos.wz, `+${PRODUCTS[res.productId].name} x${res.qty}${expSuffix}`, '#ffe066');
       this.handleActionMaterialDrop(pos.wx, 1.15, pos.wz, (this.state.stats.animalCollected || 0) * 19 + 3);
       if (res.leveledUp) {
         farmAudio.playLevelUp();
@@ -4465,7 +4479,9 @@ export class FarmEngine {
   public collectRoadsideSlot(slotId: string) {
     const slot = this.state.roadside.find((s) => s.id === slotId);
     if (!slot || !slot.sold) return;
-    const earned = slot.price;
+    const masteryMult = slot.productId ? getProductMasteryCoinMultiplier(this.state, slot.productId) : 1;
+    const masteryBonus = masteryMult > 1 ? Math.max(1, Math.round(slot.price * (masteryMult - 1))) : 0;
+    const earned = slot.price + masteryBonus;
     const autoDeducted =
       earned > 0 && this.cb.onBankAutoDeductEarnings
         ? Math.max(0, Math.min(earned, this.cb.onBankAutoDeductEarnings(earned, 'roadside')))
@@ -4480,11 +4496,12 @@ export class FarmEngine {
     slot.sold = false;
     farmAudio.playCoin();
     this.spawnBurst(this.roadsideMesh.position.x, 1.8, this.roadsideMesh.position.z, 12, 0xffd166);
+    const bonusTag = masteryBonus > 0 ? ` (★+${masteryBonus})` : '';
     this.addPopup(
       this.roadsideMesh.position.x,
       2.3,
       this.roadsideMesh.position.z,
-      autoDeducted > 0 ? `+${netEarned} (หักหนี้ -${autoDeducted})` : `+${earned} 🪙`,
+      autoDeducted > 0 ? `+${netEarned} (หักหนี้ -${autoDeducted})` : `+${earned} 🪙${bonusTag}`,
       autoDeducted > 0 ? '#fca5a5' : '#ffe066'
     );
     if (autoDeducted > 0) {
@@ -4782,7 +4799,7 @@ export class FarmEngine {
     if (this.bankKioskMesh && Math.hypot(wx - this.bankKioskMesh.position.x, wz - this.bankKioskMesh.position.z) < 2.8) return false;
     if (this.orderBoardMesh && Math.hypot(wx - this.orderBoardMesh.position.x, wz - this.orderBoardMesh.position.z) < 2.2) return false;
     if (this.mineMesh && Math.hypot(wx - this.mineMesh.position.x, wz - this.mineMesh.position.z) < 3.6) return false;
-    if (this.townStationMesh && Math.hypot(wx - this.townStationMesh.position.x, wz - this.townStationMesh.position.z) < 3.4) return false;
+    if (this.townStationMesh && Math.hypot(wx - this.townStationMesh.position.x, wz - this.townStationMesh.position.z) < 4.6) return false;
 
     const { gx, gz } = worldToGridTile(wx, wz);
     // If inside the farm tile grid, must be inside an unlocked zone
@@ -5790,7 +5807,10 @@ export class FarmEngine {
   // ---------- PARTICLES & POPUPS ----------
 
   private spawnBurst(x: number, y: number, z: number, count: number, hexColor: number) {
-    for (let i = 0; i < count; i++) {
+    const qScale =
+      this.graphics.quality === 'low' ? 0.45 : this.graphics.quality === 'medium' ? 0.72 : 1;
+    const scaledCount = Math.max(count > 0 ? 2 : 0, Math.round(count * qScale));
+    for (let i = 0; i < scaledCount; i++) {
       const p = this.particles[this.particleCursor];
       this.particleCursor = (this.particleCursor + 1) % this.particles.length;
       p.active = true;
@@ -5823,6 +5843,7 @@ export class FarmEngine {
   }
 
   private addPopup(worldX: number, worldY: number, worldZ: number, text: string, color: string) {
+    const maxPopups = this.graphics.quality === 'low' ? 10 : this.graphics.quality === 'medium' ? 14 : 20;
     this.popups.push({
       id: this.popupSeq++,
       worldX,
@@ -5831,9 +5852,9 @@ export class FarmEngine {
       text,
       color,
       createdAt: this.elapsedClock,
-      duration: 1.35,
+      duration: 1.25,
     });
-    if (this.popups.length > 24) this.popups.shift();
+    while (this.popups.length > maxPopups) this.popups.shift();
   }
 
   // ---------- INTERACTION & RAYCASTING ----------
@@ -6388,8 +6409,8 @@ export class FarmEngine {
         if (res.ok) {
           this.fpController.triggerInteractPulse(0.7);
           this.spawnBurst(pos.wx, 0.28, pos.wz, 8, 0x8d5b34);
-          this.triggerSquash(item.id, 0.22);
-          farmAudio.playPlant();
+          this.triggerSquash(item.id, 0.28);
+          farmAudio.playComboHarvest('plant');
           const mesh = this.itemMeshes.get(item.id);
           if (mesh) this.syncPlotVisual(item, mesh);
           this.cb.onToast(`ปลูก${CROPS[this.toolState.selectedCrop].name}แล้ว`, 'ok');
@@ -6790,9 +6811,10 @@ export class FarmEngine {
           recordQuestMetric(this.state, 'harvests', 1, this.activeClock.dayKey);
           const pos = gridToWorldCenter(item.x, item.z, 1, 1);
           this.triggerScytheSweep(pos.wx, pos.wz);
-          this.spawnBurst(pos.wx, 0.45, pos.wz, 12, 0xffd166);
-          this.triggerSquash(item.id, 0.28);
-          this.addPopup(pos.wx, 1.35, pos.wz, `+${CROPS[res.cropId].name} x${res.qty}`, '#ffe066');
+          this.spawnBurst(pos.wx, 0.45, pos.wz, 11, 0xffd166);
+          this.triggerSquash(item.id, 0.34);
+          const expTag = res.exp && res.exp > 0 ? ` · +${res.exp} EXP` : '';
+          this.addPopup(pos.wx, 1.35, pos.wz, `+${CROPS[res.cropId].name} x${res.qty}${expTag}`, '#ffe066');
           if (res.bonusDrop) {
             this.addPopup(
               pos.wx,
@@ -6804,7 +6826,7 @@ export class FarmEngine {
             this.cb.onToast(`ดรอปไอเทมพิเศษ: ${MATERIALS[res.bonusDrop].name}!`, 'gold');
           }
           this.handleActionMaterialDrop(pos.wx, 0.7, pos.wz, this.state.stats.harvests * 23 + 11);
-          farmAudio.playHarvest();
+          farmAudio.playComboHarvest('crop');
           const mesh = this.itemMeshes.get(item.id);
           if (mesh) this.syncPlotVisual(item, mesh);
           if (res.leveledUp) {
@@ -6857,9 +6879,9 @@ export class FarmEngine {
         const res = plantCropOnPlot(this.state, item, this.toolState.selectedCrop);
         if (res.ok) {
           const pos = gridToWorldCenter(item.x, item.z, 1, 1);
-          this.spawnBurst(pos.wx, 0.28, pos.wz, 6, 0x8d5b34);
-          this.triggerSquash(item.id, 0.22);
-          farmAudio.playPlant();
+          this.spawnBurst(pos.wx, 0.28, pos.wz, 7, 0x8d5b34);
+          this.triggerSquash(item.id, 0.28);
+          farmAudio.playComboHarvest('plant');
           const mesh = this.itemMeshes.get(item.id);
           if (mesh) this.syncPlotVisual(item, mesh);
           this.saveAndEmit();
@@ -6887,11 +6909,12 @@ export class FarmEngine {
       if (res.ok && res.productId) {
         recordQuestMetric(this.state, 'fruitHarvests', 1, this.activeClock.dayKey);
         const pos = gridToWorldCenter(item.x, item.z, 1, 1);
-        this.spawnBurst(pos.wx, 1.25, pos.wz, 14, 0xff9f68);
-        this.triggerSquash(item.id, 0.25);
-        this.addPopup(pos.wx, 1.9, pos.wz, `+${PRODUCTS[res.productId].name} x${res.qty}`, '#ffe066');
+        this.spawnBurst(pos.wx, 1.25, pos.wz, 12, 0xff9f68);
+        this.triggerSquash(item.id, 0.3);
+        const expTag = res.exp && res.exp > 0 ? ` · +${res.exp} EXP` : '';
+        this.addPopup(pos.wx, 1.9, pos.wz, `+${PRODUCTS[res.productId].name} x${res.qty}${expTag}`, '#ffe066');
         this.handleActionMaterialDrop(pos.wx, 1.25, pos.wz, (this.state.stats.fruitHarvests || 0) * 17 + 9);
-        farmAudio.playHarvest();
+        farmAudio.playComboHarvest('crop');
         if (res.leveledUp) {
           farmAudio.playLevelUp();
           this.emitLevelUpFrom(oldLevel, this.state.level);
@@ -7111,6 +7134,20 @@ export class FarmEngine {
             this.lastDragPlotId = item.id;
           }
         }
+      } else if (isPrimary && this.toolState.tool === 'interact' && !this.editModeActive && !this.isVisitingFriend) {
+        // Swipe directly across ready crop plots to harvest smoothly while keeping grass/building drags on camera pan!
+        const hit = this.getPointerWorldHit(e.clientX, e.clientY);
+        if (hit) {
+          const { gx, gz } = worldToGridTile(hit.x, hit.z);
+          const item = this.findItemAtTile(gx, gz);
+          if (item && item.kind === 'plot' && getCropStage(item.plot, this.state.simTime).stage === 3) {
+            this.isDragAction = true;
+            this.dragActionMode = 'harvest';
+            this.controls.enabled = false;
+            this.handleTileAction(gx, gz, false);
+            this.lastDragPlotId = item.id;
+          }
+        }
       }
     };
 
@@ -7152,8 +7189,14 @@ export class FarmEngine {
         } else {
           const item = this.findItemAtTile(gx, gz);
           if (item && item.kind === 'plot' && item.id !== this.lastDragPlotId) {
-            this.lastDragPlotId = item.id;
-            this.handleTileAction(gx, gz, true);
+            const stage = getCropStage(item.plot, this.state.simTime).stage;
+            const validSweep =
+              (this.dragActionMode === 'harvest' && stage === 3) ||
+              (this.dragActionMode === 'plant' && !item.plot);
+            if (validSweep) {
+              this.lastDragPlotId = item.id;
+              this.handleTileAction(gx, gz, true);
+            }
           }
         }
       }
@@ -8534,6 +8577,8 @@ export class FarmEngine {
         anchorY = 2.65;
         const readyCount = item.queue.filter((j) => this.state.simTime >= j.readyAt).length;
         if (readyCount > 0) {
+          const mk = resolvePlaceableDef(item.kind)?.machineKind;
+          const mStars = mk ? getMachineMasteryInfo(this.state, mk).stars : 0;
           badge = {
             itemId: item.id,
             kind: 'machine_ready',
@@ -8541,6 +8586,7 @@ export class FarmEngine {
             progress: 1,
             color: '#86e056',
             count: readyCount,
+            masteryStars: mStars > 0 ? mStars : undefined,
           };
         } else {
           const j = item.queue[0];

@@ -41,7 +41,22 @@ export interface FertilizerDef {
 export type FruitKind = 'apple_tree' | 'orange_tree' | 'strawberry_bush';
 export type PetKind = 'pet_dog' | 'pet_cat' | 'pet_shiba' | 'pet_persian';
 export type AnimalKind = 'chicken' | 'cow' | 'pig' | 'sheep' | 'turkey' | 'fish';
-export type MachineKind = 'feed_mill' | 'bakery' | 'dairy' | 'juice_press' | 'cake_oven';
+export type MachineKind =
+  | 'feed_mill'
+  | 'bakery'
+  | 'dairy'
+  | 'juice_press'
+  | 'cake_oven'
+  | 'sugar_mill'
+  | 'loom'
+  | 'bbq_grill';
+
+export interface MachineMasteryState {
+  /** Total completed production cycles/units for this machine kind */
+  producedCount: number;
+  /** Accumulated production duration in seconds */
+  totalProdSec: number;
+}
 export type DecoKind =
   | 'fence'
   | 'path_stone'
@@ -145,7 +160,18 @@ export type ProductId =
   | 'orange_juice'
   | 'berry_juice'
   | 'strawberry_cake'
-  | 'apple_pie';
+  | 'apple_pie'
+  | 'brown_sugar'
+  | 'syrup'
+  | 'honey_bread'
+  | 'berry_smoothie'
+  | 'glazed_cake'
+  | 'yarn'
+  | 'scarf'
+  | 'sweater'
+  | 'bacon_and_eggs'
+  | 'grilled_corn'
+  | 'grilled_pumpkin';
 
 export type ZoneId =
   | 'starter'
@@ -480,6 +506,8 @@ export interface SaveState {
   achievementsClaimed?: string[];
   petDogExpDayKey?: string;
   petDogExpCount?: number;
+  /** Optional per-machine mastery progress (backward compatible with older saves) */
+  machineMastery?: Partial<Record<MachineKind, MachineMasteryState>>;
   settings: {
     dayNightEnabled: boolean;
     timeOfDay: number; // 0..1 (0.3 = sunny morning, 0.5 = noon, 0.78 = sunset, 0.0 = midnight)
@@ -519,6 +547,7 @@ export interface WorldBadgeData {
   color: string;
   count?: number;
   mutation?: 1 | 2 | 3 | 4;
+  masteryStars?: 0 | 1 | 2 | 3;
 }
 
 export interface GhostPreviewState {

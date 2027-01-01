@@ -83,6 +83,14 @@ export const WorldBadges: React.FC<Props> = ({ badges, popups, showBadges = true
                 {b.count && b.count > 1 ? (
                   <span className="tabular-nums opacity-85">×{b.count}</span>
                 ) : null}
+                {b.kind === 'machine_ready' && b.masteryStars && b.masteryStars > 0 ? (
+                  <span
+                    className="ml-0.5 text-[10px] leading-none text-[#d97706] tracking-[-1px]"
+                    aria-label={`ความชำนาญ ${b.masteryStars} ดาว`}
+                  >
+                    {'★'.repeat(b.masteryStars)}
+                  </span>
+                ) : null}
               </div>
             </div>
           );

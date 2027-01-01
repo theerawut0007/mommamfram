@@ -166,6 +166,17 @@ function buildProductEnglishName(id: string, fallback: string): string {
     berry_juice: 'Berry Juice',
     strawberry_cake: 'Strawberry Cake',
     apple_pie: 'Apple Pie',
+    brown_sugar: 'Brown Sugar',
+    syrup: 'Syrup',
+    honey_bread: 'Syrup Bread',
+    berry_smoothie: 'Berry Smoothie',
+    glazed_cake: 'Glazed Cake',
+    yarn: 'Wool Yarn',
+    scarf: 'Wool Scarf',
+    sweater: 'Cozy Sweater',
+    bacon_and_eggs: 'Bacon & Eggs',
+    grilled_corn: 'Grilled Corn',
+    grilled_pumpkin: 'Grilled Pumpkin',
   };
   return known[id] || fallback;
 }

@@ -11,6 +11,7 @@ import {
   Search,
   ShoppingBag,
   Sparkles,
+  Star,
   Store,
   Trash2,
   Truck,
@@ -26,6 +27,7 @@ import {
   ANIMAL_OUTPUT_PRODUCT,
   CROP_LIST,
   FERTILIZER_LIST,
+  MACHINE_MASTERY_TIERS,
   MATERIALS,
   MATERIAL_LIST,
   ORDER_BOARD_SLOTS,
@@ -41,6 +43,8 @@ import {
   canUpgradeStorageWithParts,
   ensureTruckQueue,
   getDiscardSkipDiamondCost,
+  getEffectiveRecipeDuration,
+  getMachineMasteryInfo,
   getMissingMaterialsDiamondCost,
   getNextMachineSlotCost,
   getOrderDiscardCooldownSec,
@@ -1941,6 +1945,7 @@ export const MachineModal: React.FC<{
   const canAffordUnlock = state.diamonds >= nextSlotCost;
   const readyCount = queue.filter((j) => state.simTime >= j.readyAt).length;
   const discountPct = state.economyConfig?.speedUpDiscountPct || 0;
+  const mastery = def.machineKind ? getMachineMasteryInfo(state, def.machineKind) : null;
 
   return (
     <ModalShell
@@ -1948,6 +1953,72 @@ export const MachineModal: React.FC<{
       subtitle={`คิวผลิต ${queue.length} / ${maxSlots} ช่อง (ปลดล็อกได้สูงสุด 9)`}
       onClose={onClose}
     >
+      {/* Subtle Machine Mastery (1–3 Stars) bar */}
+      {mastery ? (
+        <div className="mb-3 px-3 py-2 rounded-xl bg-[#fbf2de] border-2 border-[#d4ab6a] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-0.5 shrink-0" aria-label={`ความชำนาญ ${mastery.stars} จาก 3 ดาว`}>
+              {[1, 2, 3].map((n) => {
+                const earned = mastery.stars >= n;
+                return (
+                  <Star
+                    key={n}
+                    className={
+                      earned
+                        ? 'w-4 h-4 fill-[#f59e0b] text-[#b45309]'
+                        : 'w-4 h-4 text-[#c2a47a]'
+                    }
+                  />
+                );
+              })}
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-[#4a2e16] leading-tight">
+                ความชำนาญเครื่อง {mastery.stars}/3
+              </div>
+              <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                {MACHINE_MASTERY_TIERS.map((tier) => {
+                  const active = mastery.stars >= tier.stars;
+                  return (
+                    <span
+                      key={tier.stars}
+                      className={`text-[10px] font-semibold px-1.5 py-[1px] rounded-md border leading-tight ${
+                        active
+                          ? 'bg-[#fef3c7] border-[#d97706] text-[#92400e]'
+                          : 'bg-[#f4ead5] border-[#d6bf9c] text-[#8d6d49]'
+                      }`}
+                    >
+                      {tier.stars === 1 ? '+10% เหรียญ' : tier.stars === 2 ? '+15% EXP' : '-15% เวลา'}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {mastery.nextTier ? (
+              <div className="flex flex-col items-end">
+                <div className="w-24 h-2 rounded-full bg-[#e4d2b4] overflow-hidden border border-[#c5a373]">
+                  <div
+                    className="h-full rounded-full bg-[#f59e0b] transition-all duration-300"
+                    style={{ width: `${Math.round(mastery.progress * 100)}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-bold text-[#755032] tabular-nums mt-0.5">
+                  {mastery.producedCount}/{mastery.nextTier.requiredProduced} ชิ้น ·{' '}
+                  {Math.round(mastery.totalProdSec)}/{mastery.nextTier.requiredProdSec}s
+                </span>
+              </div>
+            ) : (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#fef3c7] border border-[#d97706] text-[#92400e]">
+                เต็มระดับแล้ว
+              </span>
+            )}
+          </div>
+        </div>
+      ) : null}
+
       {/* Production queue slots + diamond unlock button */}
       <div className="mb-4 p-3 rounded-xl bg-[#f0e2c6] border-2 border-[#b58955] space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2031,6 +2102,8 @@ export const MachineModal: React.FC<{
       <div className="grid grid-cols-1 gap-2.5">
         {recipes.map((r) => {
           const locked = state.level < r.unlockLevel;
+          const effSec = getEffectiveRecipeDuration(state, r);
+          const hasTimeBonus = effSec < r.durationSec;
           const canCraft =
             !locked &&
             queue.length < maxSlots &&
@@ -2047,7 +2120,16 @@ export const MachineModal: React.FC<{
                 <div>
                   <div className="font-bold text-sm text-[#3d2614]">
                     {r.name}{' '}
-                    <span className="text-[11px] font-medium text-[#755032]">({r.durationSec}s)</span>
+                    {hasTimeBonus ? (
+                      <span className="text-[11px] font-bold text-[#2f7d1c]">
+                        <span className="line-through text-[#9c7850] font-medium mr-1">
+                          {r.durationSec}s
+                        </span>
+                        ({effSec}s)
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-medium text-[#755032]">({effSec}s)</span>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2 mt-0.5 text-[11px]">
                     {Object.entries(r.inputs).map(([pid, need]) => {

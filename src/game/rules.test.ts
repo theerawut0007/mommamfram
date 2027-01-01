@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialSaveState } from './data';
+import { createInitialSaveState, PLACEABLES, PRODUCTS, RECIPES } from './data';
 import {
   acceptNpcVisitor,
   addExp,
@@ -25,10 +25,14 @@ import {
   fulfillOrder,
   getCropStage,
   getDiscardSkipDiamondCost,
+  getEffectiveRecipeDuration,
   getFenceConnections,
   getFootprint,
+  getMachineMasteryInfo,
   getNextMachineSlotCost,
   getOrderDiscardCooldownSec,
+  getOrderMasteryCoinBonus,
+  getProductMasteryCoinMultiplier,
   getRoadsideMaxPrice,
   getStoragePartsUpgradeSpec,
   getStorageUsed,
@@ -747,3 +751,161 @@ test('Uncle Mhom-Maem NPC farm, 24h discounted shop, and reverse roadside buyer 
   assert.ok(lv99.items.some((i) => i.kind === 'golden_rooster'));
   assert.equal(lv99.items.some((i) => isEventPlaceable(i.kind)), false);
 });
+
+test('new Sugar Mill, Loom, BBQ Grill, and chained recipes produce and collect cleanly', () => {
+  const state = createInitialSaveState();
+  state.level = 5;
+  state.barnCapacity = 200;
+  state.inventory.sugarcane = 20;
+  state.inventory.wool = 20;
+  state.inventory.bacon = 10;
+  state.inventory.egg = 10;
+  state.inventory.corn = 10;
+  state.inventory.pumpkin = 10;
+  state.inventory.wheat = 20;
+  state.inventory.apple = 10;
+  state.inventory.strawberry = 10;
+  state.inventory.milk = 10;
+
+  assert.equal(PLACEABLES.sugar_mill.shopTab, 'machine');
+  assert.equal(PLACEABLES.loom.shopTab, 'machine');
+  assert.equal(PLACEABLES.bbq_grill.shopTab, 'machine');
+
+  const sugarMill = { id: 'sm_test', kind: 'sugar_mill' as const, x: 0, z: 0, rotation: 0, queue: [], maxSlots: 5 };
+  const loom = { id: 'lm_test', kind: 'loom' as const, x: 0, z: 0, rotation: 0, queue: [], maxSlots: 5 };
+  const grill = { id: 'gr_test', kind: 'bbq_grill' as const, x: 0, z: 0, rotation: 0, queue: [], maxSlots: 5 };
+  const bakery = state.items.find((i) => i.id === 'bakery_1')!;
+  bakery.maxSlots = 5;
+  const juice = { id: 'jp_test', kind: 'juice_press' as const, x: 0, z: 0, rotation: 0, queue: [], maxSlots: 5 };
+  const cake = { id: 'ck_test', kind: 'cake_oven' as const, x: 0, z: 0, rotation: 0, queue: [], maxSlots: 5 };
+  state.items.push(sugarMill, loom, grill, juice, cake);
+
+  // Sugar Mill -> brown_sugar & syrup
+  assert.equal(startProduction(state, sugarMill, 'r_brown_sugar').ok, true);
+  assert.equal(startProduction(state, sugarMill, 'r_syrup').ok, true);
+  advanceSimulation(state, 60);
+  const colSugar = collectReadyProduction(state, sugarMill);
+  assert.equal(colSugar.ok, true);
+  assert.ok((state.inventory.brown_sugar || 0) >= 1);
+  assert.ok((state.inventory.syrup || 0) >= 1);
+
+  // Ensure ingredients for chained recipes
+  state.inventory.brown_sugar = 5;
+  state.inventory.syrup = 5;
+  state.inventory.butter = 5;
+  state.inventory.yarn = 5;
+  assert.equal(startProduction(state, bakery, 'r_honey_bread').ok, true);
+  assert.equal(startProduction(state, juice, 'r_berry_smoothie').ok, true);
+  assert.equal(startProduction(state, cake, 'r_glazed_cake').ok, true);
+
+  // Loom -> yarn, scarf, sweater
+  assert.equal(startProduction(state, loom, 'r_yarn').ok, true);
+  assert.equal(startProduction(state, loom, 'r_scarf').ok, true);
+  assert.equal(startProduction(state, loom, 'r_sweater').ok, true);
+
+  // BBQ Grill -> bacon_and_eggs, grilled_corn, grilled_pumpkin
+  assert.equal(startProduction(state, grill, 'r_bacon_and_eggs').ok, true);
+  assert.equal(startProduction(state, grill, 'r_grilled_corn').ok, true);
+  assert.equal(startProduction(state, grill, 'r_grilled_pumpkin').ok, true);
+
+  advanceSimulation(state, 180);
+  assert.equal(collectReadyProduction(state, bakery).ok, true);
+  assert.equal(collectReadyProduction(state, juice).ok, true);
+  assert.equal(collectReadyProduction(state, cake).ok, true);
+  assert.equal(collectReadyProduction(state, loom).ok, true);
+  assert.equal(collectReadyProduction(state, grill).ok, true);
+
+  assert.ok((state.inventory.honey_bread || 0) >= 1);
+  assert.ok((state.inventory.berry_smoothie || 0) >= 1);
+  assert.ok((state.inventory.glazed_cake || 0) >= 1);
+  assert.ok((state.inventory.yarn || 0) >= 1);
+  assert.ok((state.inventory.scarf || 0) >= 1);
+  assert.ok((state.inventory.sweater || 0) >= 1);
+  assert.ok((state.inventory.bacon_and_eggs || 0) >= 1);
+  assert.ok((state.inventory.grilled_corn || 0) >= 1);
+  assert.ok((state.inventory.grilled_pumpkin || 0) >= 1);
+});
+
+test('Machine Mastery (1–3 stars) handles legacy saves and applies coin, EXP, and speed perks', () => {
+  const state = createInitialSaveState();
+  state.level = 5;
+  state.barnCapacity = 200;
+  // Backward compatibility: legacy save has undefined machineMastery
+  delete state.machineMastery;
+  const initInfo = getMachineMasteryInfo(state, 'bakery');
+  assert.equal(initInfo.stars, 0);
+  assert.equal(initInfo.coinBonusMult, 1);
+  assert.equal(initInfo.expBonusMult, 1);
+  assert.equal(initInfo.timeMult, 1);
+
+  const breadRecipe = RECIPES.find((r) => r.id === 'r_bread')!;
+  assert.equal(getEffectiveRecipeDuration(state, breadRecipe), breadRecipe.durationSec);
+
+  // Star up via collectReadyProduction
+  const bakery = state.items.find((i) => i.id === 'bakery_1')!;
+  bakery.queue = [
+    { id: 'j1', recipeId: 'r_bread', startedAt: 0, readyAt: 1 },
+    { id: 'j2', recipeId: 'r_bread', startedAt: 0, readyAt: 1 },
+    { id: 'j3', recipeId: 'r_bread', startedAt: 0, readyAt: 1 },
+    { id: 'j4', recipeId: 'r_bread', startedAt: 0, readyAt: 1 },
+  ];
+  state.simTime = 10;
+  const col1 = collectReadyProduction(state, bakery);
+  assert.equal(col1.ok, true);
+  assert.equal(col1.masteryStars, 1);
+  assert.equal(col1.masteryLeveledUp, true);
+
+  // Star 1 gives +10% Coins on NPC visitor sale & order bonus
+  assert.equal(getProductMasteryCoinMultiplier(state, 'bread'), 1.1);
+  state.npcVisitor = {
+    id: 'npc_test',
+    name: 'Test',
+    productId: 'bread',
+    qty: 2,
+    coinOffer: 100,
+    expReward: 5,
+    arrivedAt: 0,
+    personality: 'balanced',
+    shirtHex: '#fff',
+    hatHex: '#fff',
+    ribbonHex: '#fff',
+    askingText: 'hi',
+  };
+  state.inventory.bread = 5;
+  const coinsBeforeNpc = state.coins;
+  assert.equal(acceptNpcVisitor(state).ok, true);
+  assert.equal(state.coins, coinsBeforeNpc + 110);
+
+  const sampleOrder = {
+    id: 'ord_test',
+    customer: 'Test Customer',
+    title: 'Test Order',
+    items: [{ productId: 'bread' as const, qty: 2 }],
+    coinReward: 50,
+    expReward: 10,
+  };
+  const expectedBonus = Math.max(1, Math.round(PRODUCTS.bread.sellPrice * 2 * 0.1));
+  assert.equal(getOrderMasteryCoinBonus(state, sampleOrder), expectedBonus);
+
+  // Star 2 gives +15% EXP on collection
+  state.machineMastery = { bakery: { producedCount: 12, totalProdSec: 0 } };
+  assert.equal(getMachineMasteryInfo(state, 'bakery').stars, 2);
+  bakery.queue = [{ id: 'j5', recipeId: 'r_bread', startedAt: 0, readyAt: 1 }];
+  const col2 = collectReadyProduction(state, bakery);
+  assert.equal(col2.ok, true);
+  assert.equal(col2.exp, Math.round(breadRecipe.exp * 1.15));
+
+  // Star 3 gives -15% production duration
+  state.machineMastery = { bakery: { producedCount: 24, totalProdSec: 0 } };
+  assert.equal(getMachineMasteryInfo(state, 'bakery').stars, 3);
+  const discountedSec = getEffectiveRecipeDuration(state, breadRecipe);
+  assert.equal(discountedSec, Math.max(5, Math.round(breadRecipe.durationSec * 0.85)));
+  assert.ok(discountedSec < breadRecipe.durationSec);
+
+  state.inventory.wheat = 10;
+  state.simTime = 100;
+  assert.equal(startProduction(state, bakery, 'r_bread').ok, true);
+  const addedJob = bakery.queue![bakery.queue!.length - 1];
+  assert.equal(addedJob.readyAt - addedJob.startedAt, discountedSec);
+});
+
